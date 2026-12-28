@@ -1,0 +1,408 @@
+import { useState } from 'react'
+import {
+  LayoutGrid,
+  Coffee,
+  Scissors,
+  ShoppingBasket,
+  Shirt,
+  Soup,
+  GraduationCap,
+  Candy,
+  Smartphone,
+  Dumbbell,
+  Store,
+  Wrench,
+  Factory,
+  Monitor,
+  Layers,
+  SlidersHorizontal,
+  MapPin,
+  Phone,
+  MessageCircle,
+  LockKeyhole,
+  Search,
+  ArrowRight,
+  ShoppingBag,
+  ChevronRight,
+  X,
+} from 'lucide-react'
+import { Back, Action, Save, Field, InfoBox, Cards, useApp, photo, Modal } from './ui.jsx'
+import {
+  emptyFilters,
+  MAX,
+  money,
+  profit,
+  roi,
+  categories,
+  matches,
+  budgets,
+  states,
+  placeFields,
+} from './model.mjs'
+const icons = [
+  LayoutGrid,
+  Coffee,
+  Scissors,
+  ShoppingBasket,
+  Shirt,
+  Soup,
+  GraduationCap,
+  Candy,
+  Smartphone,
+  Dumbbell,
+  Store,
+  Wrench,
+  Factory,
+  Monitor,
+  Layers,
+]
+export function Categories() {
+  const { t, search } = useApp()
+  return (
+    <section className="container page">
+      <Back />
+      <h1>{t('Buy a business')}</h1>
+      <p className="lead">{t('Choose a category')}</p>
+      <div className="tiles">
+        {categories.map((label, i) => {
+          const Icon = icons[i]
+          return (
+            <button key={i} onClick={() => search({ category: i ? String(i) : '' })}>
+              <span className="tile-icon">
+                <Icon size={31} />
+              </span>
+              {t(label)}
+              <ChevronRight size={17} />
+            </button>
+          )
+        })}
+      </div>
+    </section>
+  )
+}
+export function LocationFields({ values, change, errors = {}, examples = false }) {
+  const { t } = useApp()
+  const hints = { city: 'Pune', area: 'Koregaon Park', pin: '411001', landmark: 'Osho Garden' }
+  return Object.entries(placeFields).map(([key, label]) => (
+    <Field key={key} label={t(label)} error={errors[key]}>
+      {key === 'state' ? (
+        <select value={values.state} onChange={(e) => change(key, e.target.value)}>
+          <option value="">{examples ? t('Choose state') : t('All states')}</option>
+          {states.map((s) => (
+            <option key={s}>{s}</option>
+          ))}
+        </select>
+      ) : (
+        <input
+          type="text"
+          maxLength={key === 'pin' ? 6 : 70}
+          inputMode={key === 'pin' ? 'numeric' : undefined}
+          placeholder={(examples ? 'e.g. ' : '') + hints[key]}
+          value={values[key]}
+          onChange={(e) => change(key, e.target.value)}
+        />
+      )}
+    </Field>
+  ))
+}
+function FilterForm({ onApply }) {
+  const { filters, setFilters, t } = useApp()
+  const [f, set] = useState(filters)
+  const [error, showError] = useState('')
+  const change = (k, v) => {
+    set((old) => ({ ...old, [k]: v }))
+    showError('')
+  }
+  function apply(e) {
+    e.preventDefault()
+    if (
+      [f.min, f.max].some((x) => x !== '' && (!/^\d+$/.test(x) || +x > MAX)) ||
+      +(f.min || 0) > +(f.max || MAX)
+    ) {
+      showError('Enter a range from ₹0 to ₹35,00,000, with the lower price first.')
+      return
+    }
+    if (f.pin && !/^[1-9]\d{5}$/.test(f.pin)) {
+      showError('Enter a six-digit PIN code.')
+      return
+    }
+    setFilters(f)
+    onApply()
+  }
+  const range = budgets
+    .slice(1)
+    .findIndex((n, i) => String(budgets[i]) === f.min && String(n) === f.max)
+  return (
+    <form className="filter-form" noValidate onSubmit={apply}>
+      <div className="spread">
+        <h3>{t('Filters')}</h3>
+        <button
+          type="button"
+          className="text-link"
+          onClick={() => {
+            set(emptyFilters)
+            showError('')
+            setFilters(emptyFilters)
+          }}
+        >
+          {t('Clear all')}
+        </button>
+      </div>
+      <Field label={t('Category')}>
+        <select value={f.category} onChange={(e) => change('category', e.target.value)}>
+          {categories.map((c, i) => (
+            <option value={i || ''} key={c}>
+              {t(c)}
+            </option>
+          ))}
+        </select>
+      </Field>
+      <Field label={t('Price range')}>
+        <select
+          value={range}
+          onChange={(e) => {
+            let i = +e.target.value
+            change('min', i < 0 ? '' : String(budgets[i]))
+            change('max', i < 0 ? '' : String(budgets[i + 1]))
+          }}
+        >
+          <option value="-1">{t('Custom range')}</option>
+          {budgets.slice(1).map((n, i) => (
+            <option value={i} key={n}>
+              {money(budgets[i])} – {money(n)}
+            </option>
+          ))}
+        </select>
+      </Field>
+      <div className="pair">
+        {['min', 'max'].map((k, i) => (
+          <Field label={t(i ? 'Max (₹)' : 'Min (₹)')} key={k}>
+            <input
+              inputMode="numeric"
+              placeholder={i ? '35,00,000' : '0'}
+              value={f[k]}
+              onChange={(e) => change(k, e.target.value.replaceAll(',', ''))}
+            />
+          </Field>
+        ))}
+      </div>
+      <LocationFields values={f} change={change} />
+      {error && (
+        <p className="warning" role="alert">
+          {error}
+        </p>
+      )}
+      <button className="btn primary">{t('Apply filters')}</button>
+    </form>
+  )
+}
+export function Browse() {
+  const { listings, filters, setFilters, t, search } = useApp()
+  const [sort, setSort] = useState('latest')
+  const [open, setOpen] = useState(false)
+  const results = listings.filter((s) =>
+    matches({ ...s, description: [s.description, t(categories[s.category])].join(' ') }, filters),
+  )
+  if (sort !== 'latest')
+    results.sort((a, b) => (sort === 'high' ? b.price - a.price : a.price - b.price))
+  const clear = () => search({})
+  const chips = Object.entries(filters).filter(([, v]) => v !== '')
+  return (
+    <section className="container page">
+      <Back to="categories">{t('Categories')}</Back>
+      <div className="spread">
+        <h1>{t(categories[+filters.category])}</h1>
+        <span className="sample">{t('Examples')}</span>
+      </div>
+      <div className="results-layout">
+        <aside className="box filters">
+          <FilterForm key={JSON.stringify(filters)} onApply={() => window.scrollTo(0, 0)} />
+        </aside>
+        <div className="results">
+          <div className="spread sort">
+            <button className="btn outline mobile-filter" onClick={() => setOpen(true)}>
+              <SlidersHorizontal size={18} />
+              {t('Filters')}
+            </button>
+            <span aria-live="polite">
+              {results.length} {t('found')}
+            </span>
+            <select aria-label="Sort" value={sort} onChange={(e) => setSort(e.target.value)}>
+              <option value="latest">{t('Latest first')}</option>
+              <option value="low">{t('Lowest price')}</option>
+              <option value="high">{t('Highest price')}</option>
+            </select>
+          </div>
+          {chips.length > 0 && (
+            <div className="chips">
+              {chips.map(([k, v]) => (
+                <button key={k} onClick={() => setFilters({ ...filters, [k]: '' })}>
+                  {k === 'category'
+                    ? t(categories[v])
+                    : k === 'min' || k === 'max'
+                      ? t(k === 'min' ? 'Min (₹)' : 'Max (₹)') + ' ' + money(+v)
+                      : v}
+                  <X size={14} />
+                </button>
+              ))}
+            </div>
+          )}
+          {results.length ? (
+            <Cards items={results} />
+          ) : (
+            <div className="box empty">
+              <Search size={30} />
+              <h2>{t('No matching businesses')}</h2>
+              <p>There are eight sample businesses. Try searching for Pune or Dehradun.</p>
+              <button className="btn primary" onClick={clear}>
+                {t('Clear all')}
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+      {open && (
+        <Modal title={t('Search')} close={() => setOpen(false)}>
+          <FilterForm
+            onApply={() => {
+              setOpen(false)
+              window.scrollTo(0, 0)
+            }}
+          />
+        </Modal>
+      )}
+    </section>
+  )
+}
+export function Figures({ s }) {
+  const { t } = useApp()
+  return (
+    <div className="figures">
+      {[
+        [t('Monthly sales'), money(+s.sales)],
+        [t('Monthly rent'), money(+s.rent)],
+        [t('Other expenses'), money(+s.expenses)],
+        [t('Monthly profit'), money(profit(s))],
+        [t('Annual ROI'), roi(s) === null ? '—' : roi(s) + '%'],
+        [t('Loan or mortgage'), s.loan],
+      ].map(([label, value]) => (
+        <div key={label}>
+          <span>{label}</span>
+          <strong>{value}</strong>
+        </div>
+      ))}
+    </div>
+  )
+}
+export function Detail() {
+  const { t, listings, param, origin, persona, notify } = useApp()
+  const s = listings.find((it) => it.id === +param && it.status === 'active')
+  const [shot, show] = useState(0)
+  const [message, showMessage] = useState(false)
+  const to = ['home', 'browse', 'saved'].includes(origin) ? origin : 'browse'
+  if (!s)
+    return (
+      <section className="page container">
+        <Back />
+        <h1>This listing is unavailable</h1>
+        <Action href="categories" label={t('Buy a business')} primary />
+      </section>
+    )
+  const info = () => notify('Contact buttons are examples only. No call or message was sent.')
+  return (
+    <section className="container page">
+      <Back to={to}>
+        {t(to === 'home' ? 'Home' : to === 'saved' ? 'Saved' : 'Back to results')}
+      </Back>
+      <div className="details">
+        <div className="photo-side">
+          <img className="large-photo" src={photo(s.photos[shot])} alt={s.title} />
+          {s.photos.length > 1 && (
+            <div className="thumbs">
+              {s.photos.map((n, i) => (
+                <button key={n} onClick={() => show(i)} aria-pressed={shot === i}>
+                  <img src={photo(n)} alt={'Photo ' + (i + 1)} />
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+        <article className="box summary">
+          <div className="spread">
+            <span className="sample">{t('Examples')}</span>
+            <Save id={s.id} />
+          </div>
+          <h1>{s.title}</h1>
+          <p className="location flex items-center gap-1">
+            <MapPin size={17} />
+            {s.area}, {s.city}, {s.state}
+          </p>
+          <p className="big-price">
+            {money(+s.price)} <small>{t('Asking price')}</small>
+          </p>
+          <Figures s={s} />
+          <p className="fine">{t("Estimate based on seller's figures")}</p>
+          <p className="fine">
+            ROI is one year’s estimated profit as a percentage of the asking price, after rent and
+            other expenses.
+          </p>
+          <div className="contact">
+            {!persona ? (
+              <>
+                <Action
+                  primary
+                  icon={LockKeyhole}
+                  label={t('Log in to contact seller')}
+                  href={'login/contact/' + s.id}
+                />
+                <p className="fine">{t('Name, phone and address are private.')}</p>
+              </>
+            ) : (
+              <>
+                <p>Example owner · +91 XXXXX XXXXX · Address hidden in preview</p>
+                <div className="actions">
+                  <button className="btn primary" onClick={info}>
+                    <Phone size={17} />
+                    {t('Call seller')}
+                  </button>
+                  <button className="btn outline" onClick={() => showMessage(true)}>
+                    <MessageCircle size={17} />
+                    WhatsApp
+                  </button>
+                </div>
+              </>
+            )}
+            {message && (
+              <Modal title="WhatsApp preview" close={() => showMessage(false)}>
+                <p>
+                  Hi, I saw your listing for “{s.title}” in {s.city} on VyaparDwar. Is the business
+                  still available? I’d like to know more about it.
+                </p>
+                <div className="form-end">
+                  <InfoBox>
+                    Sample message only. No phone number is connected and no message has been sent.
+                  </InfoBox>
+                </div>
+              </Modal>
+            )}
+          </div>
+        </article>
+        <div className="box handover">
+          <h2>{t('About the business')}</h2>
+          <p>
+            {s.description || t(categories[s.category])} · {s.years} {t('years')}
+          </p>
+          <h3>{t('What’s included')}</h3>
+          <p>{s.included}</p>
+          <h3>{t('Reason for selling')}</h3>
+          <p>{s.reason}</p>
+          <h3>{t('Handover support')}</h3>
+          <p>{s.support}</p>
+          <a className="text-link" href="#help">
+            Meeting a seller safely <ArrowRight size={16} />
+          </a>
+        </div>
+      </div>
+    </section>
+  )
+}

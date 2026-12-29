@@ -1,1 +1,11 @@
 node_modules/
+dist/
+.firebase/
+firebase-debug*.log
+*-debug.log
+.env*
+.DS_Store
+firebase.web.json
+*serviceAccount*.json
+*private-key*.json
+.local-site/

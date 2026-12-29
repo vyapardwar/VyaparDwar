@@ -1,0 +1,72 @@
+VyaparDwar   |   Connected to Firebase
+
+You can use the setup as it is. Your project is vyapardwar-fc3ab on Spark.
+The database is in Mumbai. The copy in this folder uses real accounts,
+emails and data. Downloading or opening the ZIP does not publish the site.
+
+1. Run the connected website on your Mac
+
+   Install Node.js 22.12 or newer if needed. Clone this branch or extract
+   its source ZIP. Open Terminal,
+   type cd followed by a space, drag the folder containing package.json
+   into Terminal and press Return. Install dependencies, build and run the site.
+
+   npm ci
+   npm start
+
+   Open http://localhost:4173/ in your browser. Use localhost for email
+   return links. Keep Terminal open while testing. Press Control+C to stop.
+   Opening index.html directly will not work. Use npm start to rebuild
+   after editing the source.
+
+2. Check sign-up and password recovery
+
+   Use an email address you control and a new password of 10 to 128
+   characters. Pick Buyer or Seller, enter your name and Indian mobile
+   number, review the terms and privacy policy, then register.
+
+   In your inbox or spam folder, look for an email from VyaparDwar at
+   noreply@vyapardwar-fc3ab.firebaseapp.com. Click the verification link.
+   Return to the website and press “I’ve verified my email”.
+
+   Log out, choose Forgot password, and enter that email. Open the latest
+   reset message and choose a new password on Firebase's secure page.
+   Return to the original website and log in with the same account type.
+   For privacy, the request screen gives the same answer for unknown emails.
+
+3. View registrations
+
+   Open https://console.firebase.google.com/project/vyapardwar-fc3ab/overview
+   in the business Google account. Authentication > Users shows email and
+   user ID. Firestore > Data > users shows the matching profile, account
+   type, phone and consent. Collections appear on the first saved record.
+   Passwords and password confirmation are never saved in these profiles.
+
+4. Approve listings
+
+   Use a separate verified buyer account for reviews. In the console, copy
+   its exact User UID from Authentication > Users. In Firestore > Data tap
+   Start collection, enter admins and use that UID as the document ID.
+   Set reviewer to Boolean true and save. Refresh the site and open Profile
+   > Review queue. Reviewers cannot approve their own listings.
+
+   Only grant access to a trusted operator. The presence of the admins
+   document grants reviewer access. To revoke, delete that document.
+   Private listing contacts are visible to authorised reviewers, the owner
+   and verified buyers for active businesses. Check each business manually.
+
+5. When you are ready to publish
+
+   Review the support details, terms and privacy wording described in
+   README.md first. Test with your inbox. If you want a separate public
+   Firebase Hosting site, run the command below from the project folder.
+
+   npm run launch
+
+   Type PUBLISH to confirm. Use the Google account that owns the project
+   if asked to sign in. The command tests the app and publishes only the
+   static website at https://vyapardwar-fc3ab.web.app/ on success.
+   It leaves Vercel, GitHub, billing, Firestore rules and indexes unchanged.
+
+   See README.md for Vercel, test data and troubleshooting. Never upload
+   service account credentials, passwords or login codes to this folder.

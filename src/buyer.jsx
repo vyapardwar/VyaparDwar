@@ -1,3 +1,5 @@
+import { loadContact } from './backend.mjs'
+import { friendly } from './validation.mjs'
 import { useState } from 'react'
 import {
   LayoutGrid,
@@ -26,7 +28,7 @@ import {
   ChevronRight,
   X,
 } from 'lucide-react'
-import { Back, Action, Save, Field, InfoBox, Cards, useApp, photo, Modal } from './ui.jsx'
+import { Back, Action, Save, Field, Cards, useApp, photo, Modal } from './ui.jsx'
 import {
   emptyFilters,
   MAX,
@@ -212,7 +214,6 @@ export function Browse() {
       <Back to="categories">{t('Categories')}</Back>
       <div className="spread">
         <h1>{t(categories[+filters.category])}</h1>
-        <span className="sample">{t('Examples')}</span>
       </div>
       <div className="results-layout">
         <aside className="box filters">
@@ -253,7 +254,7 @@ export function Browse() {
             <div className="box empty">
               <Search size={30} />
               <h2>{t('No matching businesses')}</h2>
-              <p>There are eight sample businesses. Try searching for Pune or Dehradun.</p>
+              <p>Try a different city or clear your filters. Only active businesses appear here.</p>
               <button className="btn primary" onClick={clear}>
                 {t('Clear all')}
               </button>
@@ -296,9 +297,10 @@ export function Figures({ s }) {
 }
 export function Detail() {
   const { t, listings, param, origin, persona, notify } = useApp()
-  const s = listings.find((it) => it.id === +param && it.status === 'active')
+  const s = listings.find((it) => it.id === param && it.status === 'active')
   const [shot, show] = useState(0)
-  const [message, showMessage] = useState(false)
+  const [contact, setContact] = useState(null)
+  const [busy, setBusy] = useState(false)
   const to = ['home', 'browse', 'saved'].includes(origin) ? origin : 'browse'
   if (!s)
     return (
@@ -308,7 +310,16 @@ export function Detail() {
         <Action href="categories" label={t('Buy a business')} primary />
       </section>
     )
-  const info = () => notify('Contact buttons are examples only. No call or message was sent.')
+  async function reveal() {
+    setBusy(true)
+    try {
+      setContact(await loadContact(s.id))
+    } catch (e) {
+      notify(friendly(e))
+    } finally {
+      setBusy(false)
+    }
+  }
   return (
     <section className="container page">
       <Back to={to}>
@@ -320,7 +331,7 @@ export function Detail() {
           {s.photos.length > 1 && (
             <div className="thumbs">
               {s.photos.map((n, i) => (
-                <button key={n} onClick={() => show(i)} aria-pressed={shot === i}>
+                <button key={i} onClick={() => show(i)} aria-pressed={shot === i}>
                   <img src={photo(n)} alt={'Photo ' + (i + 1)} />
                 </button>
               ))}
@@ -329,7 +340,7 @@ export function Detail() {
         </div>
         <article className="box summary">
           <div className="spread">
-            <span className="sample">{t('Examples')}</span>
+            <span className="sample">{t(categories[s.category])}</span>
             <Save id={s.id} />
           </div>
           <h1>{s.title}</h1>
@@ -357,33 +368,48 @@ export function Detail() {
                 />
                 <p className="fine">{t('Name, phone and address are private.')}</p>
               </>
+            ) : persona !== 'buyer' && !s.mine ? (
+              <p>Log in with a buyer account to see the seller’s contact details.</p>
+            ) : !contact ? (
+              <button className="btn primary w-full" disabled={busy} onClick={reveal}>
+                Show seller details
+              </button>
             ) : (
               <>
-                <p>Example owner · +91 XXXXX XXXXX · Address hidden in preview</p>
+                <p>
+                  <strong>{contact.sellerName}</strong>
+                  <br />
+                  {contact.sellerPhone} · Unverified phone
+                  <br />
+                  {contact.address}
+                </p>
                 <div className="actions">
-                  <button className="btn primary" onClick={info}>
+                  <a className="btn primary" href={'tel:' + contact.sellerPhone}>
                     <Phone size={17} />
                     {t('Call seller')}
-                  </button>
-                  <button className="btn outline" onClick={() => showMessage(true)}>
+                  </a>
+                  <a
+                    className="btn outline"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    href={
+                      'https://wa.me/' +
+                      contact.sellerPhone.slice(1) +
+                      '?text=' +
+                      encodeURIComponent(
+                        'Hi, is your business “' +
+                          s.title +
+                          '” in ' +
+                          s.city +
+                          ' on VyaparDwar still available?',
+                      )
+                    }
+                  >
                     <MessageCircle size={17} />
                     WhatsApp
-                  </button>
+                  </a>
                 </div>
               </>
-            )}
-            {message && (
-              <Modal title="WhatsApp preview" close={() => showMessage(false)}>
-                <p>
-                  Hi, I saw your listing for “{s.title}” in {s.city} on VyaparDwar. Is the business
-                  still available? I’d like to know more about it.
-                </p>
-                <div className="form-end">
-                  <InfoBox>
-                    Sample message only. No phone number is connected and no message has been sent.
-                  </InfoBox>
-                </div>
-              </Modal>
             )}
           </div>
         </article>

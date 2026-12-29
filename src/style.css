@@ -809,7 +809,8 @@ dialog::backdrop {
   :root:not(:lang(en)) .handover-photo {
     top: auto;
     max-height: 40vw;
-    --join: linear-gradient(90deg, transparent, #000 23%), linear-gradient(0deg, #000 91%, transparent);
+    --join:
+      linear-gradient(90deg, transparent, #000 23%), linear-gradient(0deg, #000 91%, transparent);
     -webkit-mask-composite: source-in;
     mask-composite: intersect;
   }
@@ -1968,5 +1969,107 @@ progress::-moz-progress-bar {
   }
   .intro .actions {
     gap: 7px;
+  }
+}
+.password-input {
+  position: relative;
+}
+.password-input input {
+  padding-right: 52px;
+}
+.password-input button {
+  position: absolute;
+  right: 2px;
+  top: 2px;
+  bottom: 2px;
+  width: 44px;
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+}
+.account .field label {
+  font-weight: 670;
+  font-size: 14px;
+}
+.account-error {
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: #fff0f1;
+  color: #92273a;
+  font-size: 14px;
+}
+.check-line input {
+  flex-shrink: 0;
+}
+.check-line a {
+  color: var(--blue);
+  text-decoration: underline;
+}
+.account .step-icon {
+  color: var(--blue);
+}
+.account .btn {
+  min-height: 46px;
+}
+.account .segments {
+  width: 100%;
+}
+.account .field input:focus {
+  outline: 2px solid var(--blue);
+  outline-offset: 1px;
+}
+.account .fields {
+  gap: 16px;
+}
+.upload input {
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  font-size: 14px;
+}
+.thumb-remove {
+  position: absolute;
+  top: 1px;
+  right: 1px;
+  background: white;
+  color: #14264a;
+  border-radius: 50%;
+  width: 24px;
+  height: 24px;
+  display: grid;
+  place-items: center;
+  font-weight: bold;
+}
+.note > div {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.account .actions .btn {
+  flex: 1 1 auto;
+}
+.account label,
+.account p {
+  overflow-wrap: anywhere;
+}
+.toast {
+  pointer-events: none;
+}
+@media (max-width: 640px) {
+  .account .actions,
+  .account .btn {
+    width: 100%;
+  }
+  .account .actions .btn {
+    flex-basis: 100%;
+  }
+  .account input,
+  .account button,
+  .account a {
+    scroll-margin-block: 90px;
+  }
+  .upload input {
+    min-width: 0;
   }
 }

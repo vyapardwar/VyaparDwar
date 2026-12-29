@@ -1,3 +1,6 @@
+import { saveListing, fullListing } from './backend.mjs'
+import { indianMobile, friendly } from './validation.mjs'
+import { readPhoto, coverPhoto } from './photos.mjs'
 import { useState, useRef } from 'react'
 import {
   ArrowRight,
@@ -12,7 +15,6 @@ import {
 } from 'lucide-react'
 import {
   categories,
-  initialListings,
   blank,
   checkStep,
   money,
@@ -44,11 +46,18 @@ function Review({ s }) {
       </p>
       <p>{s.description}</p>
       <Figures s={s} />
+      <p>
+        <b>Listing contact</b>
+        <br />
+        {s.sellerName} · {s.sellerPhone} (unverified)
+        <br />
+        {s.address}
+      </p>
       <p className="fine">{t("Estimate based on seller's figures")}</p>
       {s.photos.length > 1 && (
         <div className="thumbs">
-          {s.photos.map((n) => (
-            <img src={photo(n)} key={n} alt="Shop" />
+          {s.photos.map((n, i) => (
+            <img src={photo(n)} key={i} alt="Shop" />
           ))}
         </div>
       )}
@@ -67,14 +76,22 @@ function Review({ s }) {
 }
 
 export function Sell() {
-  const { t, param, listings, setListings, go, persona, notify } = useApp()
+  const { t, param, listings, session, go, persona, notify } = useApp()
   const edit = listings.find(
-    (s) => s.id === +param && s.mine && !['sold', 'removed'].includes(s.status),
+    (s) => s.id === param && s.mine && !['sold', 'removed'].includes(s.status),
   )
-  const [d, update] = useState(edit || blank)
+  const [d, update] = useState(
+    edit || {
+      ...blank,
+      sellerName: session.profile?.name || '',
+      sellerPhone: session.profile?.phone || '',
+      address: '',
+    },
+  )
   const [step, changeStep] = useState(0)
   const [err, errors] = useState({})
-  const [selecting, select] = useState(false)
+  const [busy, working] = useState(false)
+  const [failure, fail] = useState('')
   const heading = useRef()
   const names = ['Business details', 'Location', 'Finances', 'Handover', 'Review']
   const steps = names.map(t)
@@ -95,24 +112,49 @@ export function Sell() {
     window.scrollTo(0, 0)
     heading.current?.focus({ preventScroll: true })
   }
-  function save(status) {
-    const entry = {
-      ...d,
-      id: edit?.id || Math.max(0, ...listings.map((s) => s.id)) + 1,
-      status,
-      mine: true,
+  async function save(status) {
+    if (busy) return
+    working(true)
+    fail('')
+    try {
+      await saveListing(d, status, await coverPhoto(d.photos[0]))
+      notify(status === 'draft' ? 'Draft saved.' : 'Your business has been submitted for review.')
+      go('dashboard')
+    } catch (e) {
+      fail(friendly(e))
+      heading.current?.scrollIntoView({ block: 'center' })
+    } finally {
+      working(false)
     }
-    setListings((old) => [entry, ...old.filter((s) => s.id !== entry.id)])
-    notify(
-      status === 'draft'
-        ? 'Draft saved for this visit.'
-        : 'Example submitted. Open Admin preview to review it.',
-    )
-    go('dashboard')
+  }
+  async function choose(e) {
+    const files = Array.from(e.target.files)
+    e.target.value = ''
+    if (files.length + d.photos.length > 3) {
+      errors((old) => ({ ...old, photos: 'Choose up to three photos.' }))
+      return
+    }
+    working(true)
+    try {
+      const next = [...d.photos]
+      for (const file of files) next.push(await readPhoto(file))
+      c('photos', next)
+    } catch (e) {
+      errors((old) => ({ ...old, photos: friendly(e) }))
+    } finally {
+      working(false)
+    }
   }
   function next(e) {
     e.preventDefault()
+    if (busy) return
+    fail('')
     const errs = checkStep(d, step)
+    if (step === 1) {
+      if (!d.sellerName.trim()) errs.sellerName = 'Enter your contact name.'
+      if (!indianMobile(d.sellerPhone)) errs.sellerPhone = 'Enter a valid Indian mobile number.'
+      if (!d.address.trim()) errs.address = 'Enter the shop address.'
+    }
     if (Object.keys(errs).length) {
       errors(errs)
       requestAnimationFrame(() =>
@@ -142,7 +184,7 @@ export function Sell() {
           <ol className="start-list">
             {[
               [FileText, 'Register as seller', 'Name, email and phone number'],
-              [ShieldCheck, 'Verify ownership', 'ID and proof of your business'],
+              [ShieldCheck, 'Verify your email', 'Open the link in your inbox'],
               [ClipboardList, 'Add a listing', 'Photos, location, figures and handover'],
             ].map(([I, name, note]) => (
               <li key={name}>
@@ -158,9 +200,6 @@ export function Sell() {
             <Action primary href="register/seller" label={t('Register as seller')} />
             <Action href="login/seller" label={t('Log in')} />
           </div>
-          <a className="text-link" href="#sell/new">
-            {t('Preview listing form')} <ArrowRight size={17} />
-          </a>
         </div>
       </section>
     )
@@ -183,7 +222,7 @@ export function Sell() {
       )}
       <div className="spread">
         <h1>{t(edit ? 'Edit listing' : 'Sell your business')}</h1>
-        <button type="button" className="text-link" onClick={() => save('draft')}>
+        <button type="button" className="text-link" disabled={busy} onClick={() => save('draft')}>
           {t('Save draft')}
         </button>
       </div>
@@ -199,25 +238,13 @@ export function Sell() {
           <h2 tabIndex="-1" ref={heading}>
             {steps[step]}
           </h2>
-          {!edit && step === 0 && (
-            <button
-              className="text-link"
-              type="button"
-              onClick={() => {
-                const { id, ...item } = initialListings[4]
-                update({ ...item, mine: true, title: 'Momo cart with equipment' })
-                errors({})
-              }}
-            >
-              {t('Use example')}
-            </button>
-          )}
         </div>
-        <p className="fine">
-          {t(
-            'Design preview. Use sample information only. Your changes disappear when you refresh.',
-          )}
-        </p>
+        <p className="fine">Keep personal information out of public text and photos.</p>
+        {failure && (
+          <p className="account-error" role="alert">
+            {failure}
+          </p>
+        )}
         {step === 0 && (
           <div className="fields">
             <Field label={t('Category')} error={err.category}>
@@ -260,15 +287,39 @@ export function Sell() {
             </Field>
             <div className={'wide field ' + (err.photos ? 'error' : '')}>
               <span>{t('Shop photos')}</span>
-              <button type="button" className="upload" onClick={() => select(true)}>
+              <label className="upload">
                 <ImagePlus size={23} />
-                {t('Choose sample photos')}
-              </button>
+                <input
+                  aria-label="Shop photos"
+                  type="file"
+                  multiple
+                  accept="image/png,image/jpeg,image/webp"
+                  disabled={busy || d.photos.length >= 3}
+                  onChange={choose}
+                />
+              </label>
               {err.photos && <small role="alert">{err.photos}</small>}
-              <small>Pick from examples. The first one is your cover. Uploads are off.</small>
+              <small>
+                Choose up to 3 JPEG, PNG or WebP photos, 8 MB each. The first is the cover. Click a
+                photo to remove it.
+              </small>
               <div className="thumbs">
                 {d.photos.map((n, i) => (
-                  <img src={photo(n)} key={n} alt={'Selected photo ' + (i + 1)} />
+                  <button
+                    key={i}
+                    type="button"
+                    disabled={busy}
+                    aria-label={'Remove photo ' + (i + 1)}
+                    onClick={() =>
+                      c(
+                        'photos',
+                        d.photos.filter((_, j) => i !== j),
+                      )
+                    }
+                  >
+                    <img alt={'Selected photo ' + (i + 1)} src={n} />
+                    <span className="thumb-remove">×</span>
+                  </button>
                 ))}
               </div>
             </div>
@@ -279,18 +330,34 @@ export function Sell() {
             <LocationFields values={d} change={c} errors={err} examples />
             <div className="wide">
               <InfoBox>
-                Only signed-in buyers will be able to request these private details. The three
-                fields below are locked in this preview.
+                Reviewers and buyers with verified email addresses can see these details. Buyers
+                have access only while the listing is active.
               </InfoBox>
             </div>
-            <Field label={t('Seller name')}>
-              <input readOnly placeholder="Example owner" />
+            <Field label={t('Seller name')} error={err.sellerName}>
+              <input
+                maxLength={80}
+                value={d.sellerName}
+                onChange={(e) => c('sellerName', e.target.value)}
+                autoComplete="name"
+              />
             </Field>
-            <Field label={t('Phone number')}>
-              <input readOnly placeholder="+91 XXXXX XXXXX" />
+            <Field label={t('Phone number')} error={err.sellerPhone}>
+              <input
+                type="tel"
+                maxLength={24}
+                value={d.sellerPhone}
+                onChange={(e) => c('sellerPhone', e.target.value)}
+                autoComplete="tel"
+              />
             </Field>
-            <Field label={t('Exact address')} wide>
-              <input readOnly placeholder="Shop number, building and street" />
+            <Field label={t('Exact address')} error={err.address} wide>
+              <input
+                maxLength={250}
+                value={d.address}
+                onChange={(e) => c('address', e.target.value)}
+                placeholder="Shop number, building and street"
+              />
             </Field>
           </div>
         )}
@@ -419,7 +486,8 @@ export function Sell() {
           <>
             <Review s={d} />
             <InfoBox>
-              This goes to the example review queue. It will not publish anything online.
+              By submitting, you agree to share your contact details with buyers who have verified
+              their email once your listing is approved.
             </InfoBox>
           </>
         )}
@@ -432,58 +500,51 @@ export function Sell() {
             <ChevronLeft size={17} />
             {t('Back')}
           </button>
-          <button className="btn primary">
+          <button disabled={busy} className="btn primary">
             {t(step === 4 ? 'Submit for review' : 'Continue')}
             <ArrowRight size={18} />
           </button>
         </div>
       </form>
-      {selecting && (
-        <Modal title={t('Shop photos')} close={() => select(false)}>
-          <div className="sample-photos">
-            {initialListings.map((s, i) => (
-              <button
-                key={i}
-                aria-pressed={d.photos.includes(i)}
-                onClick={() =>
-                  c(
-                    'photos',
-                    d.photos.includes(i) ? d.photos.filter((n) => n !== i) : [...d.photos, i],
-                  )
-                }
-              >
-                <img src={photo(i)} alt={s.title} />
-                {d.photos.includes(i) && <Check size={20} />}
-              </button>
-            ))}
-          </div>
-          <button className="btn primary w-full" onClick={() => select(false)}>
-            {t('Done')}
-          </button>
-        </Modal>
-      )}
     </section>
   )
 }
 function ListingDesk({ admin = false }) {
-  const { listings, setListings, t, notify } = useApp()
+  const { listings, changeStatus, t, notify, session } = useApp()
   const [scope, filter] = useState(admin ? 'pending' : 'all')
   const [modal, open] = useState(null)
   const all = listings.filter((s) => (admin ? s.status !== 'draft' : s.mine))
   const entries = all.filter((s) => scope === 'all' || s.status === scope)
-  const change = (s, status) => {
-    setListings((current) =>
-      status === 'delete'
-        ? current.filter((n) => n.id !== s.id)
-        : current.map((n) => (n.id === s.id ? { ...n, status } : n)),
-    )
-    open(null)
-    notify(status === 'delete' ? 'Example deleted' : s.title + ' · ' + statuses[status])
+  const [busy, setBusy] = useState(false)
+  const change = async (s, status) => {
+    if (busy) return
+    setBusy(true)
+    try {
+      await changeStatus(s, status)
+      open(null)
+      notify(status === 'delete' ? 'Listing deleted.' : s.title + ' · ' + statuses[status])
+    } catch (e) {
+      open(null)
+      notify(friendly(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+  async function review(s) {
+    setBusy(true)
+    try {
+      open({ s: await fullListing(s) })
+    } catch (e) {
+      notify(friendly(e))
+    } finally {
+      setBusy(false)
+    }
   }
   function actions(s) {
     const button = (name, status, condition = true, danger = false) =>
       condition && (
         <button
+          disabled={busy}
           className={'text-link' + (danger ? ' danger' : '')}
           onClick={() =>
             ['delete', 'sold', 'removed'].includes(status)
@@ -498,12 +559,15 @@ function ListingDesk({ admin = false }) {
       <div className="row-actions">
         {admin ? (
           <>
-            <button className="text-link" onClick={() => open({ s })}>
+            <button className="text-link" disabled={busy} onClick={() => review(s)}>
               {t('Review')}
             </button>
-            {button('Approve', 'active', s.status === 'pending')}
-            {button('Request changes', 'returned', s.status === 'pending')}
-            {button('Remove', 'removed', ['active', 'pending', 'paused'].includes(s.status), true)}
+            {button(
+              'Remove',
+              'removed',
+              !s.mine && ['active', 'pending', 'paused'].includes(s.status),
+              true,
+            )}
           </>
         ) : (
           <>
@@ -525,7 +589,7 @@ function ListingDesk({ admin = false }) {
     <section className="container page desk">
       <Back />
       <div className="spread">
-        <h1>{t(admin ? 'Admin preview' : 'My listings')}</h1>
+        <h1>{t(admin ? 'Review queue' : 'My listings')}</h1>
         {admin ? (
           <button
             onClick={() => filter(scope === 'pending' ? 'all' : 'pending')}
@@ -539,8 +603,8 @@ function ListingDesk({ admin = false }) {
       </div>
       <InfoBox>
         {admin
-          ? 'Sample review queue. Check for identifying signs and contact information in photos and descriptions before approving. No private documents are available.'
-          : 'Sample seller dashboard. Changes only last until you reload. Editing a listed business sends it back for review when submitted.'}
+          ? 'Review all photos, public text and contact details. Check ownership and phone details independently before approval. You cannot approve your own listings.'
+          : 'Saving an edit takes a business offline until it is approved again.'}
       </InfoBox>
       <div className="desk-list">
         {entries.map((s) => (
@@ -567,22 +631,27 @@ function ListingDesk({ admin = false }) {
           <h2>{admin ? 'Review queue is empty' : 'No listings yet'}</h2>
         </div>
       )}
-      <a className="text-link" href={admin ? '#dashboard' : '#admin'}>
-        {t(admin ? 'My listings' : 'Admin preview')}
-        <ArrowRight size={16} />
-      </a>
+      {!admin && session.admin && (
+        <a className="text-link" href="#admin">
+          {t('Review queue')} <ArrowRight size={16} />
+        </a>
+      )}
       {modal && (
         <Modal title={t(modal.name || 'Review')} close={() => open(null)}>
           {modal.status ? (
             <>
               <p>
-                {modal.name} “{modal.s.title}” in this example?
+                {modal.name} “{modal.s.title}”?
               </p>
               <div className="spread form-end">
                 <button className="text-link" onClick={() => open(null)}>
                   Cancel
                 </button>
-                <button className="btn primary" onClick={() => change(modal.s, modal.status)}>
+                <button
+                  className="btn primary"
+                  disabled={busy}
+                  onClick={() => change(modal.s, modal.status)}
+                >
                   {modal.name}
                 </button>
               </div>
@@ -590,12 +659,20 @@ function ListingDesk({ admin = false }) {
           ) : (
             <>
               <Review s={modal.s} />
-              {modal.s.status === 'pending' && (
+              {!modal.s.mine && modal.s.status === 'pending' && (
                 <div className="spread form-end">
-                  <button className="text-link" onClick={() => change(modal.s, 'returned')}>
+                  <button
+                    className="text-link"
+                    disabled={busy}
+                    onClick={() => change(modal.s, 'returned')}
+                  >
                     {t('Request changes')}
                   </button>
-                  <button className="btn primary" onClick={() => change(modal.s, 'active')}>
+                  <button
+                    className="btn primary"
+                    disabled={busy}
+                    onClick={() => change(modal.s, 'active')}
+                  >
                     {t('Approve')}
                   </button>
                 </div>

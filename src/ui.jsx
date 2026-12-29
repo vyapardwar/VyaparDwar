@@ -3,8 +3,8 @@ import { ArrowLeft, Heart, MapPin, X, Info } from 'lucide-react'
 import { money, profit } from './model.mjs'
 export const Context = createContext(null)
 export const useApp = () => useContext(Context)
-export const asset = (name) => window.vyaparMedia?.[name] || 'assets/' + name
-export const photo = (n) => asset('shop-' + n + '.webp')
+export const asset = (name) => 'assets/' + name
+export const photo = (n) => n
 export function Logo() {
   return (
     <a className="brand" href="#home" aria-label="VyaparDwar">

@@ -1,10 +1,10 @@
+import { initialListings } from './fixtures.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { languages } from '../src/language.mjs'
 const languageList = Object.keys(languages)
 import {
   categories,
-  initialListings,
   checkStep,
   MAX,
   profit,

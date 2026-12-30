@@ -17,12 +17,19 @@ import {
   Camera,
   PhoneCall,
   ClipboardCheck,
-  ShoppingBag,
 } from 'lucide-react'
 import { Context, useApp, asset, Logo, Cards, Modal, Action, Back } from './ui.jsx'
 import { emptyFilters } from './model.mjs'
 import { languages, translate } from './language.mjs'
-import { Categories, Browse, Detail } from './buyer.jsx'
+import {
+  Directory,
+  BrokerForm,
+  ManageDirectory,
+  Contact,
+  ProfileLinks,
+  Inbox,
+} from './community.jsx'
+import { ShopGrid, Categories, Browse, Detail } from './buyer.jsx'
 import { Sell, Dashboard, Admin } from './seller.jsx'
 import { Account, Profile, Help, SignOut } from './account.jsx'
 
@@ -42,8 +49,8 @@ function Header() {
     ['home', 'Home', House],
     ['categories', 'Buy', LayoutGrid],
     ['sell', 'Sell', PlusCircle],
-    ['saved', 'Saved', Heart],
-    [persona ? 'profile' : 'login', persona ? 'Profile' : 'Log in', UserRound],
+    ['brokers', 'Brokers', Handshake],
+    ['profile', 'Profile', UserRound],
   ]
   return (
     <>
@@ -60,7 +67,11 @@ function Header() {
           >
             <input
               type="search"
-              placeholder={t('Search businesses or locations')}
+              placeholder={t(
+                ['en', 'hi'].includes(lang)
+                  ? 'Search shops, cities or PIN'
+                  : 'Search businesses or locations',
+              )}
               aria-label={t('Search businesses or locations')}
               value={term}
               onChange={(e) => setTerm(e.target.value)}
@@ -73,6 +84,12 @@ function Header() {
             <a href="#categories" className="navlink">
               <LayoutGrid size={18} />
               {t('Categories')}
+            </a>
+            <a href="#sell" className="navlink">
+              {t('Sell')}
+            </a>
+            <a href="#brokers" className="navlink">
+              {t('Brokers')}
             </a>
             <a href="#saved" className="navlink">
               <Heart size={19} fill={saved.length ? 'currentColor' : 'none'} />
@@ -107,7 +124,11 @@ function Header() {
           <a
             key={url}
             className={
-              route === url || (url === 'categories' && ['browse', 'business'].includes(route))
+              route === url ||
+              (url === 'profile' &&
+                ['register', 'login', 'verify', 'help', 'contact'].includes(route)) ||
+              (url === 'brokers' && route === 'broker-card') ||
+              (url === 'categories' && ['browse', 'business'].includes(route))
                 ? 'here'
                 : ''
             }
@@ -143,6 +164,8 @@ function Header() {
           <div className="menu-items">
             {[
               ...links,
+              ['saved', 'Saved', Heart],
+              ...(!persona ? [['login', 'Log in', UserRound]] : []),
               ...(session.profile?.role === 'seller' ? [['dashboard', 'My listings', Store]] : []),
               ['help', 'Help', Handshake],
             ].map(([url, title, I]) => (
@@ -210,39 +233,67 @@ function How() {
     </section>
   )
 }
+function Promo() {
+  const { t } = useApp()
+  const [index, set] = useState(0)
+  const start = useRef()
+  const promos = [
+    ['Buy or sell a running', 'small business', 'handover.webp', 'Buy a business', 'categories'],
+    ['Ready to sell', 'your shop?', 'shop-2.webp', 'Sell your business', 'sell'],
+    ['Find a broker', 'in your area', 'shop-0.webp', 'Brokers', 'brokers'],
+  ]
+  const [headline, highlight, image, label, url] = promos[index]
+  const move = (n) => set((i) => (i + n + promos.length) % promos.length)
+  return (
+    <section className="promos container" aria-label="Marketplace highlights">
+      <div
+        className={'spotlight slide-' + index}
+        onTouchStart={(e) => (start.current = e.touches[0].clientX)}
+        onTouchEnd={(e) => {
+          const delta = e.changedTouches[0].clientX - start.current
+          if (Math.abs(delta) > 45) move(delta > 0 ? -1 : 1)
+        }}
+      >
+        <img key={image} src={asset(image)} alt="" fetchPriority="high" />
+        <div className="promo-info">
+          <h1 aria-live="polite">
+            {t(headline)} <span>{t(highlight)}</span>
+          </h1>
+          <div className="actions">
+            <a className="btn primary" href={'#' + url}>
+              {t(label)} <ArrowRight size={16} />
+            </a>
+            {index === 0 && (
+              <a className="btn outline" href="#sell">
+                {t('Sell your business')}
+              </a>
+            )}
+          </div>
+        </div>
+      </div>
+      <div className="pager">
+        {promos.map(([name], i) => (
+          <button key={i} aria-label={t(name)} aria-pressed={i === index} onClick={() => set(i)} />
+        ))}
+      </div>
+    </section>
+  )
+}
 function Home() {
   const { t, listings, search } = useApp()
   return (
     <>
-      <section className="hero">
-        <div
-          className="hero-scene"
-          aria-hidden="true"
-          style={{ backgroundImage: 'url("' + asset('handover.webp') + '")' }}
-        >
-          <img
-            src={asset('handover.webp')}
-            alt=""
-            className="handover-photo"
-            width="1664"
-            height="832"
-            fetchPriority="high"
-          />
+      <Promo />
+      <section className="container shop-picker featured-grid">
+        <div className="spread section-title">
+          <h2>{t('Shops for sale')}</h2>
+          <a href="#categories" className="text-link">
+            {t('All categories')} <ArrowRight size={16} />
+          </a>
         </div>
-        <div className="container hero-grid">
-          <div className="intro">
-            <h1>
-              {t('Buy or sell a running')} <span>{t('small business')}</span>
-            </h1>
-            <p>{t('Find an established business or a buyer for yours.')}</p>
-            <div className="actions">
-              <Action href="sell" icon={Store} primary label={t('Sell your business')} />
-              <Action href="categories" label={t('Buy a business')} icon={ShoppingBag} />
-            </div>
-          </div>
-        </div>
+        <ShopGrid compact onChoose={(category) => search({ category })} />
       </section>
-      <How />
+      <Directory compact />
       <section className="container latest">
         <div className="spread section-title">
           <div className="heading-group">
@@ -256,14 +307,19 @@ function Home() {
         {listings.length ? (
           <Cards items={listings.slice(0, 4)} />
         ) : (
-          <div className="box empty">
-            <Store size={30} />
-            <h3>No businesses listed yet</h3>
-            <p>Approved businesses will appear here.</p>
-            <Action href="sell" label={t('Sell your business')} primary />
+          <div className="empty-catalogue">
+            <Store size={26} />
+            <div>
+              <h3>{t('Be the first to list a shop')}</h3>
+              <p>{t('Listings appear here after review.')}</p>
+            </div>
+            <a href="#sell" className="text-link">
+              {t('Sell your business')} <ArrowRight size={16} />
+            </a>
           </div>
         )}
       </section>
+      <How />
     </>
   )
 }
@@ -304,7 +360,10 @@ function Footer() {
         <Logo />
         <div className="footer-links">
           {persona === 'seller' && <a href="#dashboard">{t('My listings')}</a>}
-          <a href="#help">{t('Help')}</a>
+          <a href="#about">{t('About')}</a>
+          <a href="#contact">{t('Contact us')}</a>
+          <a href="#help">{t('Help')} & FAQ</a>
+          <a href="#cookies">{t('Cookies')}</a>
           <a href="#privacy">Privacy</a>
           <a href="#terms">Terms</a>
           {session.admin && <a href="#admin">{t('Review queue')}</a>}
@@ -327,6 +386,13 @@ function startingLang() {
 }
 const screens = {
   home: Home,
+  brokers: Directory,
+  'broker-card': BrokerForm,
+  'broker-review': ManageDirectory,
+  inbox: Inbox,
+  contact: Contact,
+  about: Help,
+  cookies: Help,
   categories: Categories,
   browse: Browse,
   business: Detail,
@@ -535,7 +601,17 @@ function App() {
           Loading your account…
         </p>
       )
-    const unrestricted = ['help', 'terms', 'privacy', 'forgot', 'reset', 'confirm'].includes(route)
+    const unrestricted = [
+      'help',
+      'cookies',
+      'about',
+      'contact',
+      'terms',
+      'privacy',
+      'forgot',
+      'reset',
+      'confirm',
+    ].includes(route)
     if (problem && !unrestricted)
       return (
         <Notice title="Couldn’t load your account">
@@ -547,9 +623,29 @@ function App() {
         </Notice>
       )
     const privatePage =
-      ['profile', 'verify', 'complete', 'saved', 'dashboard', 'admin'].includes(route) ||
+      [
+        'profile',
+        'verify',
+        'complete',
+        'saved',
+        'dashboard',
+        'admin',
+        'broker-card',
+        'broker-review',
+        'inbox',
+      ].includes(route) ||
       (route === 'sell' && param)
     const sellerPage = route === 'sell' || route === 'dashboard'
+    if (route === 'profile' && !session.uid)
+      return (
+        <Notice title={t('Profile')}>
+          <div className="actions">
+            <Action primary label={t('Log in')} href="login" />
+            <Action label={t('Create an account')} href="register" />
+          </div>
+          <ProfileLinks />
+        </Notice>
+      )
     if (privatePage && !session.uid)
       return (
         <Notice title="Log in to continue">
@@ -575,7 +671,7 @@ function App() {
             <SignOut />
           </Notice>
         )
-      if (route === 'admin' && !session.admin)
+      if (['admin', 'broker-review', 'inbox'].includes(route) && !session.admin)
         return (
           <Notice title="Access restricted">
             <p>Only authorised reviewers can open this page.</p>

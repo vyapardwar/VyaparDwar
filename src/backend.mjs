@@ -18,6 +18,7 @@ import {
 } from 'firebase/auth'
 import {
   getFirestore,
+  Bytes,
   connectFirestoreEmulator,
   doc,
   getDoc,
@@ -228,16 +229,30 @@ export async function loadListings(scope = 'public', latest = false) {
 export async function loadContact(id) {
   const contact = (await getDoc(doc(db, 'contacts', id))).data()
   if (!contact) throw Error('Contact information is unavailable.')
-  return { sellerName: contact.name, sellerPhone: contact.phone, address: contact.address }
+  return {
+    sellerName: contact.name,
+    sellerPhone: contact.phone,
+    address: contact.address,
+    portrait: contact.portrait || '',
+  }
 }
 export async function loadAlbum(id) {
   const album = (await getDoc(doc(db, 'albums', id))).data()
   if (!album) throw Error('Photos are unavailable.')
   return album.photos
 }
+export async function loadReel(id) {
+  const clip = (await getDoc(doc(db, 'reels', id))).data()
+  if (!clip) throw Error('The walkthrough is unavailable.')
+  return new Blob([clip.data.toUint8Array()], { type: clip.mime })
+}
 export async function fullListing(listing) {
-  const [photos, details] = await Promise.all([loadAlbum(listing.id), loadContact(listing.id)])
-  return { ...listing, ...details, photos }
+  const [photos, details, reel] = await Promise.all([
+    loadAlbum(listing.id),
+    loadContact(listing.id),
+    listing.hasReel ? loadReel(listing.id) : null,
+  ])
+  return { ...listing, ...details, photos, reel }
 }
 async function unchanged(tx, ref, item) {
   const snap = await tx.get(ref)
@@ -247,16 +262,33 @@ async function unchanged(tx, ref, item) {
 export async function saveListing(item, status, cover) {
   const ref = item.id ? doc(db, 'listings', item.id) : doc(collection(db, 'listings'))
   const editable = Object.keys(blank).filter((k) => !['mine', 'status', 'photos'].includes(k))
-  const fields = Object.fromEntries(editable.map((k) => [k, String(item[k]).trim()]))
+  const fields = Object.fromEntries(editable.map((k) => [k, String(item[k] ?? '').trim()]))
+  fields.sales = fields.annualRevenue ? String(Math.round(+fields.annualRevenue / 12)) : ''
+  if (fields.category !== '14') fields.otherCategory = ''
+  const clip = item.reel && {
+    mime: item.reel.type,
+    data: Bytes.fromUint8Array(new Uint8Array(await item.reel.arrayBuffer())),
+  }
   const editedAt = serverTimestamp()
   await runTransaction(db, async (tx) => {
     if (item.id) await unchanged(tx, ref, item)
-    tx.set(ref, { ...fields, status, cover, owner: current().uid, editedAt, updatedAt: editedAt })
+    if (clip) tx.set(doc(db, 'reels', ref.id), { ...clip, editedAt })
+    else if (item.hasReel) tx.delete(doc(db, 'reels', ref.id))
+    tx.set(ref, {
+      ...fields,
+      hasReel: !!clip,
+      status,
+      cover,
+      owner: current().uid,
+      editedAt,
+      updatedAt: editedAt,
+    })
     tx.set(doc(db, 'albums', ref.id), { photos: item.photos, editedAt })
     tx.set(doc(db, 'contacts', ref.id), {
       name: item.sellerName.trim(),
       phone: indianMobile(item.sellerPhone) || item.sellerPhone.trim(),
       address: item.address.trim(),
+      portrait: item.portrait || '',
       editedAt,
     })
   })
@@ -266,9 +298,65 @@ export async function changeListing(item, status) {
   await runTransaction(db, async (tx) => {
     await unchanged(tx, ref, item)
     if (status === 'delete') {
+      if (item.hasReel) tx.delete(doc(db, 'reels', item.id))
       tx.delete(doc(db, 'albums', item.id))
       tx.delete(doc(db, 'contacts', item.id))
       tx.delete(ref)
     } else tx.update(ref, { status, updatedAt: serverTimestamp() })
   })
 }
+
+export async function brokers(scope = 'public') {
+  const rows = collection(db, 'brokers')
+  const snapshot = await getDocs(
+    scope === 'admin'
+      ? rows
+      : scope === 'featured'
+        ? query(rows, where('status', '==', 'active'), where('featured', '==', true), limit(3))
+        : query(rows, where('status', '==', 'active')),
+  )
+  return snapshot.docs
+    .map((d) => ({ ...d.data(), id: d.id }))
+    .sort((a, b) => Number(b.featured) - Number(a.featured) || a.name.localeCompare(b.name))
+}
+export async function brokerCard() {
+  return (await getDoc(doc(db, 'brokers', current().uid))).data()
+}
+export async function applyBroker(values) {
+  await setDoc(doc(db, 'brokers', current().uid), {
+    ...validateProfile(values),
+    city: values.city.trim(),
+    area: values.area.trim(),
+    pin: values.pin.trim(),
+    featured: false,
+    status: 'pending',
+    updatedAt: serverTimestamp(),
+  })
+}
+export const removeBroker = () => deleteDoc(doc(db, 'brokers', current().uid))
+export async function reviewBroker(broker, status, featured = false) {
+  const ref = doc(db, 'brokers', broker.id)
+  return runTransaction(db, async (tx) => {
+    await unchanged(tx, ref, broker)
+    tx.update(ref, { status, featured, updatedAt: serverTimestamp() })
+  })
+}
+export async function requestHelp(message) {
+  await setDoc(doc(db, 'support', current().uid), {
+    message: message.trim(),
+    email: current().email,
+    updatedAt: serverTimestamp(),
+  })
+}
+export async function inbox() {
+  const entries = await getDocs(collection(db, 'support'))
+  return entries.docs.map((d) => ({ ...d.data(), id: d.id })).sort(newestFirst)
+}
+export const resolveHelp = (item) =>
+  runTransaction(db, async (tx) => {
+    const ref = doc(db, 'support', item.id)
+    const entry = await tx.get(ref)
+    if (!entry.exists() || !entry.data().updatedAt.isEqual(item.updatedAt))
+      throw Error('The request changed. Refresh before resolving.')
+    tx.delete(ref)
+  })

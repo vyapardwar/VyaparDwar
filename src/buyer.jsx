@@ -1,3 +1,4 @@
+import { Showcase } from './media.jsx'
 import { loadContact } from './backend.mjs'
 import { friendly } from './validation.mjs'
 import { useState } from 'react'
@@ -24,14 +25,13 @@ import {
   LockKeyhole,
   Search,
   ArrowRight,
-  ShoppingBag,
-  ChevronRight,
   X,
 } from 'lucide-react'
 import { Back, Action, Save, Field, Cards, useApp, photo, Modal } from './ui.jsx'
 import {
   emptyFilters,
   MAX,
+  annual,
   money,
   profit,
   roi,
@@ -58,27 +58,69 @@ const icons = [
   Monitor,
   Layers,
 ]
+const shortNames = [
+  'All businesses',
+  'Cafés',
+  'Salons',
+  'Kirana',
+  'Clothing',
+  'Street food',
+  'Coaching',
+  'Sweet shops',
+  'Mobiles',
+  'Gyms',
+  'Retail',
+  'Repairs',
+  'Factories',
+  'Online',
+  'Other',
+]
+export function ShopGrid({ onChoose, compact = false, chosen }) {
+  const { t, lang } = useApp()
+  return (
+    <div className="shop-grid">
+      {categories.slice(1, compact ? 9 : undefined).map((label, j) => {
+        const i = j + 1,
+          Icon = icons[i]
+        return (
+          <button
+            type="button"
+            key={i}
+            aria-label={t(label)}
+            aria-pressed={chosen === undefined ? undefined : chosen === String(i)}
+            onClick={() => onChoose(String(i))}
+          >
+            {j < 8 ? (
+              <img src={'assets/shop-' + j + '.webp'} width="200" height="150" alt="" />
+            ) : (
+              <span className="shop-icon">
+                <Icon />
+              </span>
+            )}
+            <span>{t(['en', 'hi'].includes(lang) ? shortNames[i] : label)}</span>
+          </button>
+        )
+      })}
+    </div>
+  )
+}
 export function Categories() {
   const { t, search } = useApp()
   return (
-    <section className="container page">
+    <section className="container page shop-picker">
       <Back />
-      <h1>{t('Buy a business')}</h1>
-      <p className="lead">{t('Choose a category')}</p>
-      <div className="tiles">
-        {categories.map((label, i) => {
-          const Icon = icons[i]
-          return (
-            <button key={i} onClick={() => search({ category: i ? String(i) : '' })}>
-              <span className="tile-icon">
-                <Icon size={31} />
-              </span>
-              {t(label)}
-              <ChevronRight size={17} />
-            </button>
-          )
-        })}
+      <div className="spread">
+        <h1>{t('Buy a business')}</h1>
+        <button className="text-link" onClick={() => search({})}>
+          {t('View all')} <ArrowRight size={17} />
+        </button>
       </div>
+      <p className="lead">{t('Choose a category')}</p>
+      <ShopGrid onChoose={(category) => search({ category })} />
+      <button className="btn outline" onClick={() => search({})}>
+        <LayoutGrid size={18} />
+        {t('All businesses')}
+      </button>
     </section>
   )
 }
@@ -280,12 +322,17 @@ export function Figures({ s }) {
   return (
     <div className="figures">
       {[
-        [t('Monthly sales'), money(+s.sales)],
+        ...(s.sqft ? [[t('Shop area'), Number(s.sqft).toLocaleString('en-IN') + ' sq ft']] : []),
+        [t('Annual revenue'), money(annual(s))],
+        [t('Monthly sales'), money(Math.round(annual(s) / 12))],
+        ...(s.stockValue != null && s.stockValue !== ''
+          ? [[t('Stock included'), money(+s.stockValue)]]
+          : []),
         [t('Monthly rent'), money(+s.rent)],
         [t('Other expenses'), money(+s.expenses)],
         [t('Monthly profit'), money(profit(s))],
         [t('Annual ROI'), roi(s) === null ? '—' : roi(s) + '%'],
-        [t('Loan or mortgage'), s.loan],
+        [t('Loan or mortgage'), /^\d+$/.test(s.loan) ? money(+s.loan) + ' outstanding' : s.loan],
       ].map(([label, value]) => (
         <div key={label}>
           <span>{label}</span>
@@ -298,7 +345,6 @@ export function Figures({ s }) {
 export function Detail() {
   const { t, listings, param, origin, persona, notify } = useApp()
   const s = listings.find((it) => it.id === param && it.status === 'active')
-  const [shot, show] = useState(0)
   const [contact, setContact] = useState(null)
   const [busy, setBusy] = useState(false)
   const to = ['home', 'browse', 'saved'].includes(origin) ? origin : 'browse'
@@ -325,28 +371,17 @@ export function Detail() {
       <Back to={to}>
         {t(to === 'home' ? 'Home' : to === 'saved' ? 'Saved' : 'Back to results')}
       </Back>
-      <div className="details">
-        <div className="photo-side">
-          <img className="large-photo" src={photo(s.photos[shot])} alt={s.title} />
-          {s.photos.length > 1 && (
-            <div className="thumbs">
-              {s.photos.map((n, i) => (
-                <button key={i} onClick={() => show(i)} aria-pressed={shot === i}>
-                  <img src={photo(n)} alt={'Photo ' + (i + 1)} />
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
+      <div className="details shop-detail">
+        <Showcase s={s} />
         <article className="box summary">
           <div className="spread">
-            <span className="sample">{t(categories[s.category])}</span>
+            <span className="sample">{s.otherCategory || t(categories[s.category])}</span>
             <Save id={s.id} />
           </div>
           <h1>{s.title}</h1>
           <p className="location flex items-center gap-1">
             <MapPin size={17} />
-            {s.area}, {s.city}, {s.state}
+            {s.area}, {s.city}, {s.state} · {s.pin}
           </p>
           <p className="big-price">
             {money(+s.price)} <small>{t('Asking price')}</small>
@@ -377,6 +412,9 @@ export function Detail() {
             ) : (
               <>
                 <p>
+                  {contact.portrait && (
+                    <img className="portrait" src={contact.portrait} alt="Seller" />
+                  )}
                   <strong>{contact.sellerName}</strong>
                   <br />
                   {contact.sellerPhone} · Unverified phone
@@ -416,7 +454,7 @@ export function Detail() {
         <div className="box handover">
           <h2>{t('About the business')}</h2>
           <p>
-            {s.description || t(categories[s.category])} · {s.years} {t('years')}
+            {s.description || s.otherCategory || t(categories[s.category])} · {s.years} {t('years')}
           </p>
           <h3>{t('What’s included')}</h3>
           <p>{s.included}</p>

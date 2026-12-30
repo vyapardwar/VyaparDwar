@@ -1,9 +1,11 @@
 export const MAX = 3500000
 export const budgets = [0, 50000, 100000, 300000, 500000, 700000, 1000000, 1500000, 2500000, MAX]
 export const money = (n) => (n < 0 ? '−' : '') + '₹' + Math.abs(n).toLocaleString('en-IN')
-export const profit = (s) => Number(s.sales) - Number(s.rent) - Number(s.expenses)
+export const annual = (s) => (s.annualRevenue ? Number(s.annualRevenue) : Number(s.sales) * 12)
+export const annualProfit = (s) => annual(s) - (Number(s.rent) + Number(s.expenses)) * 12
+export const profit = (s) => Math.round(annualProfit(s) / 12)
 export const roi = (s) =>
-  Number(s.price) > 0 ? Math.round(((profit(s) * 1200) / Number(s.price)) * 10) / 10 : null
+  Number(s.price) > 0 ? Math.round(((annualProfit(s) * 100) / Number(s.price)) * 10) / 10 : null
 export const statuses = {
   draft: 'Draft',
   pending: 'In review',
@@ -93,6 +95,10 @@ export const includes = [
 export const blank = {
   title: '',
   category: '',
+  otherCategory: '',
+  sqft: '',
+  annualRevenue: '',
+  stockValue: '',
   description: '',
   photos: [],
   years: '',
@@ -105,7 +111,7 @@ export const blank = {
   sales: '',
   rent: '',
   expenses: '',
-  loan: 'None',
+  loan: '',
   reason: '',
   included: '',
   support: '1 month',
@@ -136,6 +142,7 @@ export function matches(s, f) {
   const text = norm(
     [
       s.title,
+      s.otherCategory,
       categories[s.category],
       s.city,
       s.state,
@@ -157,20 +164,31 @@ export function checkStep(d, n) {
     })
   if (n === 0) {
     required(['category', 'title', 'years'])
+    if (!/^([1-9]|1[0-4])$/.test(d.category)) e.category = 'Select a shop type.'
+    if (d.category === '14') required(['otherCategory'])
     if (!d.photos.length) e.photos = 'Choose at least one shop photo.'
     if (!e.years && !/^\d{1,3}$/.test(String(d.years))) e.years = 'Enter zero or more years.'
   }
   if (n === 1) {
     required(['state', 'city', 'area', 'pin'])
+    if ('sqft' in d && !/^[1-9]\d{0,6}$/.test(d.sqft))
+      e.sqft = 'Select the floor area or enter a whole number.'
     if (!/^[1-9]\d{5}$/.test(d.pin)) e.pin = 'Enter a six-digit PIN code, like 248001.'
   }
   if (n === 2) {
-    for (const k of ['price', 'sales', 'rent', 'expenses']) {
+    for (const k of [
+      'price',
+      ...('annualRevenue' in d ? ['annualRevenue', 'stockValue'] : ['sales']),
+      'rent',
+      'expenses',
+    ]) {
       if (!/^\d{1,10}$/.test(d[k])) e[k] = 'Use whole rupees, like 15000. Enter 0 if none.'
     }
     if (!/^\d+$/.test(d.price) || Number(d.price) < 1 || Number(d.price) > MAX)
       e.price = 'Enter an asking price between ₹1 and ' + money(MAX) + '.'
     required(['loan'])
+    if ('annualRevenue' in d && d.loan !== 'None' && !/^[1-9]\d{0,9}$/.test(d.loan))
+      e.loan = 'Choose No or enter the outstanding balance.'
   }
   if (n === 3) required(['included', 'reason', 'support'])
   return e

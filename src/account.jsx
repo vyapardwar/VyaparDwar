@@ -1,3 +1,4 @@
+import { ProfileLinks } from './community.jsx'
 import { useEffect, useState } from 'react'
 import {
   ArrowRight,
@@ -121,9 +122,16 @@ export function Account({ override }) {
     confirm = route === 'confirm'
   const role = param === 'seller' ? 'seller' : 'buyer'
   const contact = param === 'contact' && /^[A-Za-z0-9]{20}$/.test(origin || '')
-  const target = contact ? 'contact/' + origin : role
+  const category = role === 'seller' && /^([1-9]|1[0-4])$/.test(origin) ? origin : ''
+  const target = contact ? 'contact/' + origin : category ? 'seller/' + category : role
   const destination =
-    role === 'seller' ? 'dashboard' : contact ? 'business/' + origin + '/browse' : 'profile'
+    role === 'seller'
+      ? category
+        ? 'sell/new/' + category
+        : 'dashboard'
+      : contact
+        ? 'business/' + origin + '/browse'
+        : 'profile'
   const title = done
     ? done
     : register
@@ -452,7 +460,7 @@ export function Profile() {
         </button>
         <div className="actions">
           {p.role === 'seller' && <Action icon={Store} label={t('My listings')} href="dashboard" />}
-          <Action label={t('Saved')} href="saved" />
+
           {session.admin && <Action primary label={t('Review queue')} href="admin" />}
         </div>
         <a className="text-link" href={'#forgot/' + p.role}>
@@ -460,11 +468,41 @@ export function Profile() {
         </a>
         <SignOut />
       </form>
+      <div className="box profile-more">
+        <ProfileLinks />
+      </div>
     </section>
   )
 }
 
 const articles = {
+  about: [
+    'About VyaparDwar',
+    [
+      'What we do',
+      'We help people discover running businesses in India and connect with owners and local brokers. Search by budget and neighbourhood, review the shop details and arrange a visit.',
+    ],
+    [
+      'How sales work',
+      'Sellers set their own prices. Both parties verify the business and arrange the handover offline. VyaparDwar does not collect deposits or handle sale proceeds.',
+    ],
+  ],
+  cookies: [
+    'Cookie policy',
+    [
+      'Remembering your choices',
+      'This site saves the selected language in local storage. Firebase Authentication uses browser storage to keep you signed in.',
+    ],
+    [
+      'Managing storage',
+      'Log out before using a shared device. Clearing site data in your browser removes saved settings and can sign you out. Your account and listings remain in Firebase.',
+    ],
+    [
+      'External services',
+      'WhatsApp and other sites you open may use their own cookies and storage.',
+    ],
+  ],
+
   help: [
     'Help and safety',
     [
@@ -473,7 +511,15 @@ const articles = {
     ],
     [
       'How do I list a business?',
-      'Choose Seller at registration and confirm your email. Add shop photos and fill in the five steps. You can save drafts. The review queue is private until someone approves your listing.',
+      'Tap Sell, choose the shop type and log in with a verified seller account. Add a walkthrough if you like and at least one photo. Fill in the location, selling price, figures and handover details. You can save drafts. The review queue is private until someone approves your listing.',
+    ],
+    [
+      'How do I find or list a broker?',
+      'Open Brokers and enter your area, city or PIN. Choose List as a broker to apply with a verified account. Your business number becomes public after review. Edits require another review.',
+    ],
+    [
+      'What video can I upload?',
+      'For the best compatibility, use a short MP4. Clips up to 15 seconds and 900 KB can keep sound. Larger clips up to 100 MB are compressed to a silent preview on supported browsers. Check the preview before submitting.',
     ],
     [
       'How do I recover my account?',
@@ -492,7 +538,11 @@ const articles = {
     ],
     [
       'Listing visibility',
-      'Approved listing details, financial figures, photos and approximate location are public. Sellers share their listing contact name, phone number and exact address with verified-email buyers while the listing is active. Reviewers can access submitted listing details. Keep private information out of descriptions and photos.',
+      'Approved listing details, financial figures, photos, walkthroughs and approximate location are public. Sellers share their listing contact name, optional portrait, phone number and exact address with verified-email buyers while the listing is active. Reviewers can access submitted listing details. Keep private information out of descriptions, photos and videos.',
+    ],
+    [
+      'Brokers and support',
+      'With permission, approved brokers share their name, number and service area publicly. Remove your card under Brokers. Support requests share your account email and latest message with reviewers until resolved.',
     ],
     [
       'Your choices',
@@ -507,7 +557,7 @@ const articles = {
     'Terms of use',
     [
       'Using the marketplace',
-      'Use accurate details and only list businesses you are authorised to sell. Upload photos you have permission to share. Do not publish identity documents or private contact details in your public listing.',
+      'Use accurate details and only list businesses you are authorised to sell. Upload videos and photos you have permission to share. Do not publish identity documents or private contact details in your public listing.',
     ],
     [
       'Contact and review',
@@ -533,6 +583,9 @@ export function Help() {
             <p>{a}</p>
           </section>
         ))}
+        <a className="text-link" href="#contact">
+          Contact us <ArrowRight size={16} />
+        </a>
       </div>
     </section>
   )

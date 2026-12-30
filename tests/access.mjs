@@ -11,6 +11,8 @@ import {
 } from 'firebase/auth'
 import {
   getFirestore,
+  Bytes,
+  deleteDoc,
   connectFirestoreEmulator,
   doc,
   getDoc,
@@ -65,7 +67,15 @@ async function member(id, role, verify = true) {
   }
   return { db, uid: user.uid, ref }
 }
-function writeListing(actor, id, status, price = '300000') {
+function writeListing(
+  actor,
+  id,
+  status,
+  price = '300000',
+  extras = {},
+  clip = null,
+  remove = false,
+) {
   const batch = writeBatch(actor.db)
   const editedAt = serverTimestamp()
   const { mine, photos, id: ignored, ...listing } = initialListings[1]
@@ -73,6 +83,7 @@ function writeListing(actor, id, status, price = '300000') {
   const data = Object.fromEntries(Object.entries(listing).map(([k, v]) => [k, String(v)]))
   batch.set(doc(actor.db, 'listings', id), {
     ...data,
+    ...extras,
     price,
     status,
     owner: actor.uid,
@@ -87,6 +98,8 @@ function writeListing(actor, id, status, price = '300000') {
     editedAt,
   })
   batch.set(doc(actor.db, 'albums', id), { photos: [cover], editedAt })
+  if (clip) batch.set(doc(actor.db, 'reels', id), { ...clip, editedAt })
+  if (remove) batch.delete(doc(actor.db, 'reels', id))
   return batch.commit()
 }
 try {
@@ -149,6 +162,76 @@ try {
   await denied(status(other, 'paused'))
   await status(seller, 'paused')
   await denied(read(buyer, 'contacts'))
+  const clip = { mime: 'video/webm', data: Bytes.fromUint8Array(new Uint8Array([1, 2, 3])) }
+  const detail = {
+    annualRevenue: '960000',
+    sqft: '345',
+    stockValue: '12500',
+    otherCategory: '',
+    hasReel: true,
+  }
+  const post = (data = detail, video = clip) =>
+    writeListing(seller, id, 'pending', '300000', data, video)
+  await denied(post({ ...detail, sqft: '0' }))
+  await denied(post({ ...detail, annualRevenue: '-3' }))
+  await denied(post({ ...detail, stockValue: '-1000' }))
+  await denied(post({ ...detail, category: '14' }))
+  await denied(post({ ...detail, loan: 'invalid' }))
+  await denied(post(detail, null))
+  await denied(post(detail, { ...clip, mime: 'text/html' }))
+  await denied(post(detail, { ...clip, data: Bytes.fromUint8Array(new Uint8Array(900001)) }))
+  await post()
+  await denied(read(guest, 'reels'))
+  await denied(read(buyer, 'reels'))
+  await denied(read(other, 'reels'))
+  assert.ok((await read(admin, 'reels')).exists())
+  await status(admin, 'active')
+  assert.ok((await read(guest, 'reels')).exists())
+  await denied(deleteDoc(doc(seller.db, 'reels', id)))
+  await denied(setDoc(doc(seller.db, 'reels', id), { ...clip, editedAt: serverTimestamp() }))
+  await denied(post({ ...detail, hasReel: false }, null))
+  await writeListing(seller, id, 'draft', '300000', { ...detail, hasReel: false }, null, true)
+  assert.equal((await read(seller, 'reels')).exists(), false)
+  await denied(read(admin, 'reels'))
+  const broker = {
+    name: 'Local broker',
+    phone: '+919876543210',
+    city: 'Dehradun',
+    area: 'Rajpur',
+    pin: '248001',
+    status: 'pending',
+    featured: false,
+    updatedAt: serverTimestamp(),
+  }
+  const card = (actor) => doc(actor.db, 'brokers', buyer.uid)
+  await denied(setDoc(card(buyer), { ...broker, status: 'active' }))
+  await denied(setDoc(card(buyer), { ...broker, featured: true }))
+  await denied(setDoc(card(seller), broker))
+  await setDoc(card(buyer), broker)
+  await denied(getDoc(card(guest)))
+  await denied(getDoc(card(other)))
+  await denied(updateDoc(card(buyer), { status: 'active', updatedAt: serverTimestamp() }))
+  await updateDoc(card(admin), { status: 'active', featured: true, updatedAt: serverTimestamp() })
+  assert.equal((await getDoc(card(guest))).data().featured, true)
+  await denied(updateDoc(card(buyer), { name: 'No review' }))
+  await deleteDoc(card(buyer))
+  const support = (actor) => doc(actor.db, 'support', seller.uid)
+  await denied(
+    setDoc(support(seller), {
+      email: 'bad@example.com',
+      message: 'hi',
+      updatedAt: serverTimestamp(),
+    }),
+  )
+  await setDoc(support(seller), {
+    email: (await getDoc(seller.ref)).data().email,
+    message: 'Test',
+    updatedAt: serverTimestamp(),
+  })
+  await denied(getDoc(support(guest)))
+  await denied(getDoc(support(buyer)))
+  assert.equal((await getDoc(support(admin))).data().message, 'Test')
+  await deleteDoc(support(admin))
   console.log(
     'Passed ' +
       checks +

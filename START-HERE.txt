@@ -1,17 +1,32 @@
-VyaparDwar   |   Connected to Firebase
+VyaparDwar   |   Shop listings, video and brokers
 
-You can use the setup as it is. Your project is vyapardwar-fc3ab on Spark.
-The database is in Mumbai. The copy in this folder uses real accounts,
-emails and data. Downloading or opening the ZIP does not publish the site.
+This version targets the existing Firebase Spark project vyapardwar-fc3ab.
+Opening the ZIP changes nothing online. The previous account rules do
+not accept the new video, listing, broker and support fields. Apply the
+included rules and indexes once before using the new features online.
 
-1. Run the connected website on your Mac
+1. Set up the marketplace on your Mac
 
-   Install Node.js 22.12 or newer if needed. Clone this branch or extract
-   its source ZIP. Open Terminal,
-   type cd followed by a space, drag the folder containing package.json
-   into Terminal and press Return. Install dependencies, build and run the site.
+   Install Node.js 22.12 or newer. Extract the ZIP and open Terminal.
+   Type cd followed by a space, drag the folder containing package.json
+   into Terminal, then press Return.
 
-   npm ci
+   For a private rehearsal with no real account emails or customer data,
+   follow the emulator instructions in README.md. For the real project,
+   first compare the current Firestore rules in the Firebase console
+   with the original Firebase account version. Keep a copy of the live
+   rules. If the rules have been changed separately, merge them before
+   continuing. This command replaces the project's rule set and applies
+   the indexes. It leaves the website, GitHub and billing alone.
+
+   npm run setup:marketplace
+
+   Type CONFIGURE to apply the changes. Use the business Google account
+   that owns the project. Cancel any unexpected index deletion request.
+   If the rules have already been installed, run npm ci instead.
+
+   To run the website with the real Firebase database and emails, use
+
    npm start
 
    Open http://localhost:4173/ in your browser. Use localhost for email
@@ -54,6 +69,24 @@ emails and data. Downloading or opening the ZIP does not publish the site.
    document grants reviewer access. To revoke, delete that document.
    Private listing contacts are visible to authorised reviewers, the owner
    and verified buyers for active businesses. Check each business manually.
+
+   Sellers choose a shop category first, then upload a video and one to
+   three photos. The video is optional. The first photo becomes the cover.
+   The seller portrait is separate and optional. Set a price up to ₹35 lakh.
+   Buyers can filter by category, area, price and six-digit PIN code.
+
+   A walkthrough is capped at 900 KB in Firestore. Small MP4 or WebM clips
+   up to 15 seconds can retain sound. Longer or bigger videos up to 100 MB
+   are converted on supported devices to a silent preview of up to 15 seconds.
+   Preview the result before submission. Never include private information
+   in photos, speech, video, shop titles or descriptions.
+
+   Use Review queue > Broker reviews to approve broker applications.
+   Feature on homepage promotes an approved broker. Up to three appear
+   at a time. Their phone numbers are public with their consent.
+   Review queue > Support inbox shows private messages sent via Contact us.
+   Reply via your email app. Mark resolved deletes the open message.
+   Invite a friend shares a registration link. It does not pay rewards.
 
 5. When you are ready to publish
 

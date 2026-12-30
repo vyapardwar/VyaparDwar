@@ -1,4 +1,4 @@
-// Optional public deployment to the dedicated Firebase Hosting site.
+// Separate, explicit actions for database configuration and public website deployment.
 import { spawnSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { createInterface } from 'node:readline/promises'
@@ -26,15 +26,24 @@ async function launch() {
     config.appId !== '1:173866188779:web:e5de32ebdb8df39ad023ae'
   )
     throw Error('Use the supplied client settings without overrides to publish to VyaparDwar.')
-  console.log('VyaparDwar • Firebase Hosting\nPublic website at https://' + id + '.web.app')
-  console.log(
-    'This publishes the website only. Your existing Firestore rules, indexes, GitHub and Vercel stay unchanged.',
-  )
+  const database = process.argv.includes('--database')
+  const word = database ? 'CONFIGURE' : 'PUBLISH'
+  if (database) {
+    console.log('VyaparDwar • Firestore configuration for ' + id)
+    console.log(
+      'This replaces the Firestore rules and deploys index settings. Review the current rules in the console first. Cancel if there are unrelated changes. Hosting and billing stay unchanged.',
+    )
+  } else {
+    console.log('VyaparDwar • Firebase Hosting\nPublic website at https://' + id + '.web.app')
+    console.log(
+      'First apply the marketplace database configuration. This command publishes the website only.',
+    )
+  }
   const prompt = createInterface({ input: stdin, output: stdout })
   try {
     if (
-      (await prompt.question('Type PUBLISH to go live or press Enter to cancel. ')).trim() !==
-      'PUBLISH'
+      (await prompt.question('Type ' + word + ' to continue or press Enter to cancel. ')).trim() !==
+      word
     )
       return
   } finally {
@@ -45,6 +54,11 @@ async function launch() {
   run('npm', 'run', 'test:connection')
   run('npm', 'run', 'build')
   firebase('login')
+  if (database) {
+    firebase('deploy', '--only', 'firestore:rules,firestore:indexes', '--project', id)
+    console.log('The database is configured. Run npm start to try the new site locally.')
+    return
+  }
   firebase('deploy', '--only', 'hosting', '--project', id)
   console.log(
     'Open the Hosting URL above. See START-HERE.txt to check delivery and add a reviewer.',

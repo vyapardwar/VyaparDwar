@@ -10,7 +10,8 @@
     "start:local": "node build.mjs --emulators && node serve.mjs --emulators",
     "test:connection": "node tests/connection.mjs",
     "test:access": "node tests/access.mjs",
-    "emulators": "npx --yes firebase-tools@15.8.0 emulators:start --only auth,firestore --project demo-vyapardwar"
+    "emulators": "npx --yes firebase-tools@15.8.0 emulators:start --only auth,firestore --project demo-vyapardwar",
+    "setup:marketplace": "node launch.mjs --database"
   },
   "dependencies": {
     "@fontsource-variable/dm-sans": "^5.2.8",

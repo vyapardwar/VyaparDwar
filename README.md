@@ -1,5 +1,7 @@
 # VyaparDwar
 
+**Media upgrade, Step 4** · Start with [MEDIA-SETUP.md](MEDIA-SETUP.md) for automatic 720p video conversion, JPEG thumbnails, safe original deletion, local MinIO and the R2 checklist. Use npm run emulators:media and npm run start:media for the new flow. The original hosting commands below use live Firebase. Skip them for this test.
+
 **Start with START-HERE.txt** for the Mac instructions. This React site is configured for the [VyaparDwar Firebase console](https://console.firebase.google.com/project/vyapardwar-fc3ab/overview) on Spark. The project uses email/password sign-in and the default Cloud Firestore database in Mumbai. The new marketplace rules and index exemptions must be applied to enable the added features. Compare them with any intervening live changes, then use `npm run setup:marketplace` and confirm with `CONFIGURE`. This does not publish the frontend. There is no setup fee to run this version within the free quotas.
 
 After database setup, run `npm ci` and `npm start` to build and run locally. The generated build in `dist` contains the public Firebase web identifiers. It uses the live database and sends real account emails. The repository contains no customer records, private keys or administrative credentials. Publish only the contents of `dist` when using a static host. The source, test fixtures and local emulator build belong outside the public directory.

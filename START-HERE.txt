@@ -1,105 +1,46 @@
-VyaparDwar   |   Shop listings, video and brokers
+VyaparDwar  |  Step 4  |  Automatic video processing on your Mac
 
-This version targets the existing Firebase Spark project vyapardwar-fc3ab.
-Opening the ZIP changes nothing online. The previous account rules do
-not accept the new video, listing, broker and support fields. Apply the
-included rules and indexes once before using the new features online.
+Start Docker Desktop. Use Node 22.12 or newer, Java 21, FFmpeg 7 or
+newer and FFprobe. Extract the ZIP into a new folder. Open Terminal in
+the folder that contains package.json. Keep several GB free on disk.
 
-1. Set up the marketplace on your Mac
+This is a local test. Keep your own copy of anything important. After
+verification, the worker deletes the uploaded original from local storage.
+The recording on your phone or computer is untouched.
 
-   Install Node.js 22.12 or newer. Extract the ZIP and open Terminal.
-   Type cd followed by a space, drag the folder containing package.json
-   into Terminal, then press Return.
+First time, with any old local servers stopped
 
-   For a private rehearsal with no real account emails or customer data,
-   follow the emulator instructions in README.md. For the real project,
-   first compare the current Firestore rules in the Firebase console
-   with the original Firebase account version. Keep a copy of the live
-   rules. If the rules have been changed separately, merge them before
-   continuing. This command replaces the project's rule set and applies
-   the indexes. It leaves the website, GitHub and billing alone.
+   npm ci
+   npm run media:init
+   npm run media:check -- --settings
+   npm run media:up
+   npm run test:storage
+   npm run test:media
 
-   npm run setup:marketplace
+Terminal 1
 
-   Type CONFIGURE to apply the changes. Use the business Google account
-   that owns the project. Cancel any unexpected index deletion request.
-   If the rules have already been installed, run npm ci instead.
+   npm run emulators:media
 
-   To run the website with the real Firebase database and emails, use
+Wait until the emulators are ready. Open Terminal 2 in the same folder.
 
-   npm start
+   npm run start:media
 
-   Open http://localhost:4173/ in your browser. Use localhost for email
-   return links. Keep Terminal open while testing. Press Control+C to stop.
-   Opening index.html directly will not work. Use npm start to rebuild
-   after editing the source.
+The video worker starts automatically. Leave both terminals open.
+Visit http://127.0.0.1:4173 and register a test seller. The verification
+link appears in Terminal 1. Pick a shop type and upload a short video.
 
-2. Check sign-up and password recovery
+When you see “Video processing…” the upload is saved. Add photos and
+save the draft. Open My listings and choose Edit. Wait for “Video ready”.
+Check the thumbnail and play the video. If processing fails three times,
+use Retry processing. The original remains private until success.
 
-   Use an email address you control and a new password of 10 to 128
-   characters. Pick Buyer or Seller, enter your name and Indian mobile
-   number, review the terms and privacy policy, then register.
+Stop Terminal 2 first with Control+C and wait for it to exit. Stop
+Terminal 1 the same way and wait for Export complete. Run npm run
+media:down. Next time, run npm run media:up and the two terminal commands.
 
-   In your inbox or spam folder, look for an email from VyaparDwar at
-   noreply@vyapardwar-fc3ab.firebaseapp.com. Click the verification link.
-   Return to the website and press “I’ve verified my email”.
+Leave STORAGE_PROVIDER set to minio. Keep server/.env, the Docker volume
+and .media-data private. Skip npm start and deployment commands. This
+test needs no R2 account or real Firebase credentials.
 
-   Log out, choose Forgot password, and enter that email. Open the latest
-   reset message and choose a new password on Firebase's secure page.
-   Return to the original website and log in with the same account type.
-   For privacy, the request screen gives the same answer for unknown emails.
-
-3. View registrations
-
-   Open https://console.firebase.google.com/project/vyapardwar-fc3ab/overview
-   in the business Google account. Authentication > Users shows email and
-   user ID. Firestore > Data > users shows the matching profile, account
-   type, phone and consent. Collections appear on the first saved record.
-   Passwords and password confirmation are never saved in these profiles.
-
-4. Approve listings
-
-   Use a separate verified buyer account for reviews. In the console, copy
-   its exact User UID from Authentication > Users. In Firestore > Data tap
-   Start collection, enter admins and use that UID as the document ID.
-   Set reviewer to Boolean true and save. Refresh the site and open Profile
-   > Review queue. Reviewers cannot approve their own listings.
-
-   Only grant access to a trusted operator. The presence of the admins
-   document grants reviewer access. To revoke, delete that document.
-   Private listing contacts are visible to authorised reviewers, the owner
-   and verified buyers for active businesses. Check each business manually.
-
-   Sellers choose a shop category first, then upload a video and one to
-   three photos. The video is optional. The first photo becomes the cover.
-   The seller portrait is separate and optional. Set a price up to ₹35 lakh.
-   Buyers can filter by category, area, price and six-digit PIN code.
-
-   A walkthrough is capped at 900 KB in Firestore. Small MP4 or WebM clips
-   up to 15 seconds can retain sound. Longer or bigger videos up to 100 MB
-   are converted on supported devices to a silent preview of up to 15 seconds.
-   Preview the result before submission. Never include private information
-   in photos, speech, video, shop titles or descriptions.
-
-   Use Review queue > Broker reviews to approve broker applications.
-   Feature on homepage promotes an approved broker. Up to three appear
-   at a time. Their phone numbers are public with their consent.
-   Review queue > Support inbox shows private messages sent via Contact us.
-   Reply via your email app. Mark resolved deletes the open message.
-   Invite a friend shares a registration link. It does not pay rewards.
-
-5. When you are ready to publish
-
-   Review the support details, terms and privacy wording described in
-   README.md first. Test with your inbox. If you want a separate public
-   Firebase Hosting site, run the command below from the project folder.
-
-   npm run launch
-
-   Type PUBLISH to confirm. Use the Google account that owns the project
-   if asked to sign in. The command tests the app and publishes only the
-   static website at https://vyapardwar-fc3ab.web.app/ on success.
-   It leaves Vercel, GitHub, billing, Firestore rules and indexes unchanged.
-
-   See README.md for Vercel, test data and troubleshooting. Never upload
-   service account credentials, passwords or login codes to this folder.
+Read MEDIA-SETUP.md for the code map, recovery tests, use with existing
+Step 3 data and the checks to repeat before switching to R2.

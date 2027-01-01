@@ -9,3 +9,6 @@ firebase.web.json
 *serviceAccount*.json
 *private-key*.json
 .local-site/
+
+.media-data/
+__pycache__/

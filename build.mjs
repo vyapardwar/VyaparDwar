@@ -3,6 +3,14 @@ import { build, transform } from 'esbuild'
 import { compile } from 'tailwindcss'
 
 const local = process.argv.includes('--emulators')
+const media = process.argv.includes('--media')
+const apiPort = Number(process.env.MEDIA_API_PORT)
+if (media && (!local || !Number.isInteger(apiPort) || apiPort < 1024 || apiPort > 65535))
+  throw Error('The media API requires the emulator build and a valid local port.')
+const mediaOrigin = media ? 'http://127.0.0.1:' + apiPort : ''
+const storageOrigin = media
+  ? (await import('./server/media-config.mjs')).storageConfig(process.env).endpoint
+  : ''
 const out = local ? '.local-site' : 'dist'
 fs.rmSync(out, { recursive: true, force: true })
 fs.cpSync('assets', out + '/assets', { recursive: true })
@@ -51,6 +59,7 @@ await build({
   outfile: out + '/assets/site.js',
   define: {
     __LOCAL_TEST__: JSON.stringify(local),
+    __MEDIA_API__: JSON.stringify(mediaOrigin),
     __WEB_CONFIG__: JSON.stringify(config),
     'process.env.NODE_ENV': '"production"',
   },
@@ -60,10 +69,17 @@ const html = read('index.html')
 fs.writeFileSync(
   out + '/index.html',
   local
-    ? html.replace(
-        "connect-src 'self'",
-        "connect-src 'self' http://127.0.0.1:9099 http://127.0.0.1:8080",
-      )
+    ? html
+        .replace(
+          "img-src 'self'",
+          "img-src 'self'" + (media ? ' ' + mediaOrigin + ' ' + storageOrigin : ''),
+        )
+        .replace("media-src 'self'", "media-src 'self'" + (media ? ' ' + storageOrigin : ''))
+        .replace(
+          "connect-src 'self'",
+          "connect-src 'self' http://127.0.0.1:9099 http://127.0.0.1:8080" +
+            (media ? ' ' + mediaOrigin + ' ' + storageOrigin : ''),
+        )
     : html,
 )
 console.log('Built ' + out + (local ? ' for local tests only.' : ' for hosting.'))

@@ -29,6 +29,10 @@ service cloud.firestore {
         && p.role in ['buyer','seller']
         && p.policyVersion == 1;
     }
+    // Private upload reservations. Only the media server uses this collection.
+    match /mediaSessions/{id} {
+      allow read, write: if false;
+    }
     match /admins/{uid} {
       // Only the project owner can grant access through the console.
       allow get: if self(uid) && verified();
@@ -58,7 +62,7 @@ service cloud.firestore {
     function validFields(d) {
       return d.keys().hasOnly(['title','category','description','years','area','city','state','pin',
         'landmark','price','sales','rent','expenses','loan','reason','included','support',
-        'owner','status','editedAt','updatedAt','cover','otherCategory','annualRevenue','sqft','stockValue','hasReel'])
+        'owner','status','editedAt','updatedAt','cover','otherCategory','annualRevenue','sqft','stockValue','hasReel','mediaManaged','mediaVersion'])
         && text(d.get('otherCategory',''),55) && text(d.get('annualRevenue',''),10)
         && text(d.get('sqft',''),7) && text(d.get('stockValue',''),10)
         && d.get('hasReel',false) is bool
@@ -67,7 +71,7 @@ service cloud.firestore {
         && text(d.pin,6) && text(d.landmark,70) && text(d.loan,140)
         && text(d.reason,240) && text(d.included,500) && text(d.support,30)
         && text(d.price,13) && text(d.sales,13) && text(d.rent,13) && text(d.expenses,13)
-        && (d.cover == '' || photo(d.cover,32000));
+        && (d.get('mediaManaged',false) || d.cover == '' || photo(d.cover,32000));
     }
     function complete(d) {
       return present(d.title) && d.category.matches('([1-9]|1[0-4])')
@@ -87,10 +91,14 @@ service cloud.firestore {
       return d.status in ['draft','pending'] && d.editedAt == request.time
         && d.updatedAt == request.time && validFields(d)
         && (d.status == 'draft' || complete(d))
-        && (d.get('hasReel',false)
+        && (d.get('mediaManaged',false)
+          ? (resource != null && resource.data.get('mediaManaged',false) == true
+            && !d.diff(resource.data).affectedKeys().hasAny(['cover','hasReel','mediaVersion','mediaManaged']))
+          : (!d.keys().hasAny(['mediaManaged','mediaVersion'])
+          && (d.get('hasReel',false)
           ? getAfter(/databases/$(database)/documents/reels/$(id)).data.editedAt == request.time
           : !existsAfter(/databases/$(database)/documents/reels/$(id)))
-        && getAfter(/databases/$(database)/documents/albums/$(id)).data.editedAt == request.time
+        && getAfter(/databases/$(database)/documents/albums/$(id)).data.editedAt == request.time))
         && getAfter(/databases/$(database)/documents/contacts/$(id)).data.editedAt == request.time;
     }
     function statusOnly() {
@@ -115,8 +123,10 @@ service cloud.firestore {
       allow update: if request.resource.data.owner == resource.data.owner &&
         (transition(resource.data.status,request.resource.data.status)
           || (self(resource.data.owner) && member('seller')
-            && !(resource.data.status in ['removed','sold']) && submitted(id, request.resource.data)));
-      allow delete: if self(resource.data.owner) && member('seller')
+            && !(resource.data.status in ['removed','sold'])
+            && request.resource.data.get('mediaManaged',false) == resource.data.get('mediaManaged',false)
+            && submitted(id, request.resource.data)));
+      allow delete: if self(resource.data.owner) && member('seller') && !resource.data.get('mediaManaged',false)
         && !existsAfter(/databases/$(database)/documents/reels/$(id))
         && !existsAfter(/databases/$(database)/documents/albums/$(id))
         && !existsAfter(/databases/$(database)/documents/contacts/$(id));
@@ -132,7 +142,7 @@ service cloud.firestore {
       return self(listing(id).owner) && !existsAfter(/databases/$(database)/documents/listings/$(id));
     }
     function validAlbum(d, album) {
-      return editing(d) && album.keys().hasOnly(['photos','editedAt'])
+      return !d.get('mediaManaged',false) && editing(d) && album.keys().hasOnly(['photos','editedAt'])
         && album.photos is list && album.photos.size() <= 3
         && (album.photos.size() > 0 || d.status == 'draft')
         && (album.photos.size() < 1 || photo(album.photos[0],190000))
@@ -151,7 +161,7 @@ service cloud.firestore {
         && (d.status == 'draft' || (present(c.name) && mobile(c.phone) && present(c.address)));
     }
     function validReel(d, clip) {
-      return editing(d) && d.hasReel && clip.keys().hasOnly(['data','mime','editedAt'])
+      return !d.get('mediaManaged',false) && editing(d) && d.hasReel && clip.keys().hasOnly(['data','mime','editedAt'])
         && clip.mime in ['video/mp4','video/webm'] && clip.data is bytes
         && clip.data.size() > 0 && clip.data.size() <= 900000;
     }

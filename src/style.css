@@ -1329,15 +1329,11 @@ dialog::backdrop {
 .error .upload {
   border-color: #bc3441;
 }
-.pair,
 .fields,
 .math {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 20px;
-}
-.pair {
-  gap: 10px;
 }
 .wide {
   grid-column: 1/-1;
@@ -2857,3 +2853,38 @@ dialog:has(.lightbox) {
     margin-left: 0;
   }
 }
+
+.transfer-box {
+  margin: 10px 0;
+  padding: 14px 16px;
+  background: #f4f7ff;
+  border-radius: 12px;
+  font-size: 14px;
+  color: #233e75;
+}
+.transfer-box [role=alert] {color: #a22a25; margin: 0}
+.transfer-meter, .transfer-actions, .upload-saved > span {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.transfer-actions {margin-top: 8px; flex-wrap: wrap}
+.transfer-meter progress {width: 100%; margin: 0; height: 8px; accent-color: var(--blue)}
+.transfer-meter b {min-width: 42px; text-align: right}
+.upload-saved {font-size: 14px; margin: 6px 0 14px; flex-wrap: wrap; gap: 8px}
+.upload-saved > span {color:#167255; gap: 6px}
+.upload-thumbs {
+  padding-bottom: 6px;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 7px;
+}
+.upload-thumbs img {
+  width: 100%;
+  aspect-ratio: 1.35;
+}
+.upload-thumbs button { border-width: 0; }
+.upload-thumbs .thumb-remove { top: 3px; right: 3px; }
+
+.upload-saved > span.processing, .upload-saved > span.uploaded {color:#254e9e}
+.upload-saved > span.failed {color:#a22a25}

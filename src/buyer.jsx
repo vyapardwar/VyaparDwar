@@ -30,7 +30,6 @@ import {
 import { Back, Action, Save, Field, Cards, useApp, photo, Modal } from './ui.jsx'
 import {
   emptyFilters,
-  MAX,
   annual,
   money,
   profit,
@@ -159,13 +158,6 @@ function FilterForm({ onApply }) {
   }
   function apply(e) {
     e.preventDefault()
-    if (
-      [f.min, f.max].some((x) => x !== '' && (!/^\d+$/.test(x) || +x > MAX)) ||
-      +(f.min || 0) > +(f.max || MAX)
-    ) {
-      showError('Enter a range from ₹0 to ₹35,00,000, with the lower price first.')
-      return
-    }
     if (f.pin && !/^[1-9]\d{5}$/.test(f.pin)) {
       showError('Enter a six-digit PIN code.')
       return
@@ -205,12 +197,16 @@ function FilterForm({ onApply }) {
         <select
           value={range}
           onChange={(e) => {
-            let i = +e.target.value
-            change('min', i < 0 ? '' : String(budgets[i]))
-            change('max', i < 0 ? '' : String(budgets[i + 1]))
+            const i = Number(e.target.value)
+            set((old) => ({
+              ...old,
+              min: i < 0 ? '' : String(budgets[i]),
+              max: i < 0 ? '' : String(budgets[i + 1]),
+            }))
+            showError('')
           }}
         >
-          <option value="-1">{t('Custom range')}</option>
+          <option value="-1">{t('All prices')}</option>
           {budgets.slice(1).map((n, i) => (
             <option value={i} key={n}>
               {money(budgets[i])} – {money(n)}
@@ -218,18 +214,6 @@ function FilterForm({ onApply }) {
           ))}
         </select>
       </Field>
-      <div className="pair">
-        {['min', 'max'].map((k, i) => (
-          <Field label={t(i ? 'Max (₹)' : 'Min (₹)')} key={k}>
-            <input
-              inputMode="numeric"
-              placeholder={i ? '35,00,000' : '0'}
-              value={f[k]}
-              onChange={(e) => change(k, e.target.value.replaceAll(',', ''))}
-            />
-          </Field>
-        ))}
-      </div>
       <LocationFields values={f} change={change} />
       {error && (
         <p className="warning" role="alert">
@@ -250,7 +234,9 @@ export function Browse() {
   if (sort !== 'latest')
     results.sort((a, b) => (sort === 'high' ? b.price - a.price : a.price - b.price))
   const clear = () => search({})
-  const chips = Object.entries(filters).filter(([, v]) => v !== '')
+  const { min, max, ...otherFilters } = filters
+  const chips = Object.entries(otherFilters).filter(([, v]) => v !== '')
+  if (min !== '' && max !== '') chips.push(['price', money(+min) + ' – ' + money(+max)])
   return (
     <section className="container page">
       <Back to="categories">{t('Categories')}</Back>
@@ -279,12 +265,15 @@ export function Browse() {
           {chips.length > 0 && (
             <div className="chips">
               {chips.map(([k, v]) => (
-                <button key={k} onClick={() => setFilters({ ...filters, [k]: '' })}>
-                  {k === 'category'
-                    ? t(categories[v])
-                    : k === 'min' || k === 'max'
-                      ? t(k === 'min' ? 'Min (₹)' : 'Max (₹)') + ' ' + money(+v)
-                      : v}
+                <button
+                  key={k}
+                  onClick={() =>
+                    setFilters(
+                      k === 'price' ? { ...filters, min: '', max: '' } : { ...filters, [k]: '' },
+                    )
+                  }
+                >
+                  {k === 'category' ? t(categories[v]) : v}
                   <X size={14} />
                 </button>
               ))}

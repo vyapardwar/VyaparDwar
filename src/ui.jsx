@@ -79,7 +79,7 @@ export function Card({ s }) {
     <article className="listing">
       <div className="cover">
         <img alt="" width="680" height="450" loading="lazy" src={photo(s.photos[0])} />
-        {s.hasReel && (
+        {s.hasReel && !s.mediaManaged && (
           <span className="has-reel">
             <Video size={15} /> {t('Video')}
           </span>

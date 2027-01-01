@@ -1,7 +1,47 @@
 import { useState, useEffect, useRef } from 'react'
 import { Images, ChevronLeft, ChevronRight } from 'lucide-react'
 import { Modal, useApp } from './ui.jsx'
-import { loadReel } from './backend.mjs'
+import { loadReel, videoState } from './backend.mjs'
+
+// Watch only the current clip. Never replace unsaved form fields or the
+// URL of a playing preview on each check. Stop polling on a terminal state.
+export function useShopVideo(s, publicView = false, retryNumber = 0) {
+  const [result, setResult] = useState(null)
+  const enabled = Boolean(__MEDIA_API__ && s.mediaManaged && s.hasReel && s.id)
+  const { id, videoId, videoStatus } = s
+  const identity = [id, videoId, videoStatus, publicView, s.mediaVersion, retryNumber].join('/')
+  useEffect(() => {
+    setResult(null)
+    if (!enabled || (!publicView && !['uploaded', 'processing'].includes(videoStatus))) return
+    const control = new AbortController()
+    let timer,
+      delay = 2000
+    async function check() {
+      try {
+        const data = await videoState(id, publicView, control.signal)
+        if (control.signal.aborted || (!publicView && data?.id !== videoId)) return
+        if (!data || !['processing', 'uploaded'].includes(data.status)) {
+          setResult({ identity, ...(data || { status: 'unavailable' }) })
+          return
+        }
+      } catch (error) {
+        if (control.signal.aborted) return
+        if (error.status === 401 || error.status === 403) return
+      }
+      timer = setTimeout(check, delay)
+      delay = Math.min(delay * 1.5, 15000)
+    }
+    timer = setTimeout(check, publicView ? 0 : 1200)
+    return () => {
+      control.abort()
+      clearTimeout(timer)
+    }
+  }, [enabled, identity, publicView, id, videoId, videoStatus])
+  if (enabled && result?.identity === identity) return result
+  return publicView
+    ? { status: 'processing' }
+    : { status: s.videoStatus, url: s.reel, poster: s.videoPoster }
+}
 
 export function Walkthrough({ file, id, poster, autoplay = false, paused = false }) {
   const [url, setUrl] = useState('')
@@ -12,6 +52,10 @@ export function Walkthrough({ file, id, poster, autoplay = false, paused = false
       source
     setUrl('')
     fail(false)
+    if (typeof file === 'string') {
+      setUrl(file)
+      return
+    }
     const task = file ? Promise.resolve(file) : loadReel(id)
     task
       .then((blob) => {
@@ -58,6 +102,8 @@ export function Showcase({ s }) {
   const { t } = useApp()
   const [shot, show] = useState(null)
   const start = useRef()
+  const clip = useShopVideo(s, true)
+  const playable = s.hasReel && (!s.mediaManaged || clip.status === 'ready')
   const move = (by) => show((n) => (n + by + s.photos.length) % s.photos.length)
   useEffect(() => {
     if (shot === null) return
@@ -69,9 +115,15 @@ export function Showcase({ s }) {
     return () => window.removeEventListener('keydown', key)
   }, [shot, s.photos.length])
   return (
-    <div className={'showcase ' + (s.hasReel ? 'with-reel' : '')}>
-      {s.hasReel ? (
-        <Walkthrough id={s.id} poster={s.photos[0]} autoplay paused={shot !== null} />
+    <div className={'showcase ' + (playable ? 'with-reel' : '')}>
+      {playable ? (
+        <Walkthrough
+          id={s.id}
+          file={clip.url}
+          poster={clip.poster || s.photos[0]}
+          autoplay
+          paused={shot !== null}
+        />
       ) : (
         <button className="lead-photo" onClick={() => show(0)}>
           <img src={s.photos[0]} alt={s.title} />
@@ -91,6 +143,13 @@ export function Showcase({ s }) {
           {s.photos.length} {t(s.photos.length === 1 ? 'photo' : 'photos')}
         </span>
       </button>
+      {s.hasReel && s.mediaManaged && !playable && (
+        <p className="fine wide" role="status">
+          {clip.status === 'unavailable'
+            ? 'Video unavailable. You can still view the photos.'
+            : 'Video processing…'}
+        </p>
+      )}
       {shot !== null && (
         <Modal
           title={t('Shop photos') + ' · ' + (shot + 1) + ' / ' + s.photos.length}

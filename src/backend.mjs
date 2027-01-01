@@ -77,6 +77,51 @@ export async function authenticate(fn) {
 }
 export const logout = () => signOut(auth)
 export const current = () => auth.currentUser
+export async function mediaRequest(path, body = {}, signal) {
+  const token = await current().getIdToken()
+  const response = await fetch(__MEDIA_API__ + '/v1/' + path, {
+    method: 'POST',
+    headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+    redirect: 'error',
+    signal,
+  })
+  const data = await response.json()
+  if (!response.ok)
+    throw Object.assign(new Error(data.error || 'Upload request failed.'), {
+      status: response.status,
+    })
+  return data
+}
+export async function openMediaDraft(category) {
+  const { listingId } = await mediaRequest('drafts', { category })
+  const draft = await getDoc(doc(db, 'listings', listingId))
+  if (!draft.exists() || draft.data().owner !== current().uid) throw Error('Draft unavailable.')
+  return {
+    id: draft.id,
+    updatedAt: draft.data().updatedAt,
+    mediaManaged: true,
+    mediaVersion: draft.data().mediaVersion,
+  }
+}
+export function privateMedia(data) {
+  return {
+    photos: data.photos.map((p) => p.url),
+    photoIds: data.photos.map((p) => p.id),
+    reel: data.video?.url || null,
+    videoId: data.video?.id,
+    videoStatus: data.video?.status,
+    videoPoster: data.video?.poster,
+    videoSeconds: data.video?.seconds,
+    hasReel: !!data.video,
+    mediaVersion: data.mediaVersion,
+  }
+}
+function preview(id, photo) {
+  return __MEDIA_API__ && photo?.startsWith('ready/')
+    ? __MEDIA_API__ + '/v1/listings/' + id + '/photos/' + photo.split('/').at(-1)
+    : photo
+}
 function userRef(user = auth.currentUser) {
   return doc(db, 'users', user.uid)
 }
@@ -192,7 +237,12 @@ export async function activeListing(id) {
 }
 function summary(item) {
   const d = item.data()
-  return { ...d, id: item.id, photos: d.cover ? [d.cover] : [], mine: current()?.uid === d.owner }
+  return {
+    ...d,
+    id: item.id,
+    photos: d.cover ? [preview(item.id, d.cover)] : [],
+    mine: current()?.uid === d.owner,
+  }
 }
 const newestFirst = (a, b) => b.updatedAt.toMillis() - a.updatedAt.toMillis()
 
@@ -224,7 +274,18 @@ export async function loadListings(scope = 'public', latest = false) {
     // The first deployment can take a few minutes to finish indexing.
     snapshot = await getDocs(query(ref, filter))
   }
-  return snapshot.docs.map(summary).sort(newestFirst)
+  const records = snapshot.docs.map(summary).sort(newestFirst)
+  if (__MEDIA_API__ && (scope === 'desk' || scope === 'admin')) {
+    await Promise.all(
+      records
+        .filter((s) => s.mediaManaged && s.cover)
+        .map(async (s) => {
+          const result = await mediaRequest('listings/' + s.id + '/media', { coverOnly: true })
+          s.photos = result.photos.map((p) => p.url)
+        }),
+    )
+  }
+  return records
 }
 export async function loadContact(id) {
   const contact = (await getDoc(doc(db, 'contacts', id))).data()
@@ -239,7 +300,18 @@ export async function loadContact(id) {
 export async function loadAlbum(id) {
   const album = (await getDoc(doc(db, 'albums', id))).data()
   if (!album) throw Error('Photos are unavailable.')
-  return album.photos
+  return album.photos.map((n) => preview(id, n))
+}
+export async function videoState(id, publicView, signal) {
+  const path = 'listings/' + id + '/'
+  if (!publicView) return (await mediaRequest(path + 'media', { videoOnly: true }, signal)).video
+  const response = await fetch(__MEDIA_API__ + '/v1/' + path + 'video', {
+    signal,
+    redirect: 'error',
+  })
+  if (response.status === 404) return { status: 'unavailable' }
+  if (!response.ok) throw Error('Video status unavailable')
+  return response.json()
 }
 export async function loadReel(id) {
   const clip = (await getDoc(doc(db, 'reels', id))).data()
@@ -247,6 +319,13 @@ export async function loadReel(id) {
   return new Blob([clip.data.toUint8Array()], { type: clip.mime })
 }
 export async function fullListing(listing) {
+  if (__MEDIA_API__ && listing.mediaManaged) {
+    const [assets, contact] = await Promise.all([
+      mediaRequest('listings/' + listing.id + '/media'),
+      loadContact(listing.id),
+    ])
+    return { ...listing, ...contact, ...privateMedia(assets) }
+  }
   const [photos, details, reel] = await Promise.all([
     loadAlbum(listing.id),
     loadContact(listing.id),
@@ -256,7 +335,11 @@ export async function fullListing(listing) {
 }
 async function unchanged(tx, ref, item) {
   const snap = await tx.get(ref)
-  if (!snap.exists() || !snap.data().updatedAt.isEqual(item.updatedAt))
+  if (
+    !snap.exists() ||
+    !snap.data().updatedAt.isEqual(item.updatedAt) ||
+    (snap.data().mediaManaged && snap.data().mediaVersion !== item.mediaVersion)
+  )
     throw Error('This listing changed. Refresh the page before continuing.')
 }
 export async function saveListing(item, status, cover) {
@@ -265,25 +348,30 @@ export async function saveListing(item, status, cover) {
   const fields = Object.fromEntries(editable.map((k) => [k, String(item[k] ?? '').trim()]))
   fields.sales = fields.annualRevenue ? String(Math.round(+fields.annualRevenue / 12)) : ''
   if (fields.category !== '14') fields.otherCategory = ''
-  const clip = item.reel && {
-    mime: item.reel.type,
-    data: Bytes.fromUint8Array(new Uint8Array(await item.reel.arrayBuffer())),
-  }
+  const clip = !item.mediaManaged &&
+    item.reel && {
+      mime: item.reel.type,
+      data: Bytes.fromUint8Array(new Uint8Array(await item.reel.arrayBuffer())),
+    }
   const editedAt = serverTimestamp()
   await runTransaction(db, async (tx) => {
     if (item.id) await unchanged(tx, ref, item)
-    if (clip) tx.set(doc(db, 'reels', ref.id), { ...clip, editedAt })
-    else if (item.hasReel) tx.delete(doc(db, 'reels', ref.id))
-    tx.set(ref, {
-      ...fields,
-      hasReel: !!clip,
-      status,
-      cover,
-      owner: current().uid,
-      editedAt,
-      updatedAt: editedAt,
-    })
-    tx.set(doc(db, 'albums', ref.id), { photos: item.photos, editedAt })
+    if (item.mediaManaged) {
+      tx.update(ref, { ...fields, status, editedAt, updatedAt: editedAt })
+    } else {
+      if (clip) tx.set(doc(db, 'reels', ref.id), { ...clip, editedAt })
+      else if (item.hasReel) tx.delete(doc(db, 'reels', ref.id))
+      tx.set(ref, {
+        ...fields,
+        hasReel: !!clip,
+        status,
+        cover,
+        owner: current().uid,
+        editedAt,
+        updatedAt: editedAt,
+      })
+      tx.set(doc(db, 'albums', ref.id), { photos: item.photos, editedAt })
+    }
     tx.set(doc(db, 'contacts', ref.id), {
       name: item.sellerName.trim(),
       phone: indianMobile(item.sellerPhone) || item.sellerPhone.trim(),
@@ -294,6 +382,12 @@ export async function saveListing(item, status, cover) {
   })
 }
 export async function changeListing(item, status) {
+  if (__MEDIA_API__ && item.mediaManaged && status === 'delete') {
+    return mediaRequest('listings/' + item.id + '/delete', {
+      updatedAt: item.updatedAt.toMillis(),
+      mediaVersion: item.mediaVersion,
+    })
+  }
   const ref = doc(db, 'listings', item.id)
   await runTransaction(db, async (tx) => {
     await unchanged(tx, ref, item)

@@ -1,6 +1,7 @@
-import { Walkthrough } from './media.jsx'
+import { UploadFields } from './upload-fields.jsx'
+import { Walkthrough, useShopVideo } from './media.jsx'
 import { prepareReel } from './reel.mjs'
-import { saveListing, fullListing } from './backend.mjs'
+import { saveListing, fullListing, openMediaDraft } from './backend.mjs'
 import { indianMobile, friendly } from './validation.mjs'
 import { readPhoto, coverPhoto } from './photos.mjs'
 import { useState, useRef } from 'react'
@@ -82,10 +83,18 @@ function QuickPick({
   )
 }
 function Review({ s }) {
+  const clip = useShopVideo(s)
   const { t } = useApp()
   return (
     <section className="review">
-      {s.reel && <Walkthrough file={s.reel} poster={s.photos[0]} />}
+      {s.reel && <Walkthrough file={clip.url} poster={clip.poster || s.photos[0]} />}
+      {s.mediaManaged && s.hasReel && clip.status !== 'ready' && (
+        <p role="status">
+          {clip.status === 'failed'
+            ? 'Video processing failed. The seller can retry from Edit.'
+            : 'Video processing…'}
+        </p>
+      )}
       <div className="review-title">
         <img src={photo(s.photos[0])} alt="" />
         <div>
@@ -180,6 +189,20 @@ export function Sell() {
       {...extra}
     />
   )
+  const managed = !!__MEDIA_API__ && (!edit || edit.mediaManaged)
+  const draftRequest = useRef(null)
+  async function ensureDraft() {
+    if (!managed || d.id) return d
+    try {
+      draftRequest.current ??= openMediaDraft(d.category)
+      const ref = await draftRequest.current
+      update((old) => ({ ...old, ...ref }))
+      return { ...d, ...ref }
+    } catch (error) {
+      draftRequest.current = null
+      throw error
+    }
+  }
   async function attach(e, field) {
     const file = e.target.files?.[0]
     e.target.value = ''
@@ -210,7 +233,8 @@ export function Sell() {
     working(true)
     fail('')
     try {
-      await saveListing(d, status, await coverPhoto(d.photos[0]))
+      if (managed) await saveListing(await ensureDraft(), status, '')
+      else await saveListing(d, status, await coverPhoto(d.photos[0]))
       notify(status === 'draft' ? 'Draft saved.' : 'Your business has been submitted for review.')
       go('dashboard')
     } catch (e) {
@@ -227,6 +251,7 @@ export function Sell() {
       errors((old) => ({ ...old, photos: 'Choose up to three photos.' }))
       return
     }
+    if (!files.length) return
     working(true)
     try {
       const next = [...d.photos]
@@ -378,80 +403,86 @@ export function Sell() {
                 />
               </Field>
             )}
-            <div className={'wide field ' + (err.reel ? 'error' : '')}>
-              <span>
-                {t('Shop video')} · {t('Optional')}
-              </span>
-              {d.reel && (
-                <>
-                  <Walkthrough file={d.reel} poster={d.photos[0]} />
-                  <button
-                    type="button"
-                    className="text-link danger"
-                    disabled={busy}
-                    onClick={() => c('reel', null)}
-                  >
-                    {t('Remove video')}
-                  </button>
-                </>
-              )}
-              <label className="upload drop">
-                <Video size={24} />
-                {t(d.reel ? 'Replace video' : 'Add a walkthrough')}
-                <input
-                  aria-label="Shop video"
-                  type="file"
-                  accept="video/mp4,video/webm,video/quicktime"
-                  disabled={busy}
-                  onChange={(e) => attach(e, 'reel')}
-                />
-              </label>
-              {progress && <p role="status">{progress}</p>}
-              {err.reel && <small role="alert">{err.reel}</small>}
-              <small>
-                Up to 100 MB. Clips over 900 KB or 15 seconds become silent previews of the first 15
-                seconds.
-              </small>
-            </div>
-            <div className={'wide field ' + (err.photos ? 'error' : '')}>
-              <span>{t('Shop photos')}</span>
-              <label className="upload drop">
-                <ImagePlus size={23} />
-                {t('Add photos')}
-                <input
-                  aria-label="Shop photos"
-                  type="file"
-                  multiple
-                  accept="image/png,image/jpeg,image/webp"
-                  disabled={busy || d.photos.length >= 3}
-                  onChange={choose}
-                />
-              </label>
-              {err.photos && <small role="alert">{err.photos}</small>}
-              <small>
-                Choose up to 3 JPEG, PNG or WebP photos, 8 MB each. The first is the cover. Click a
-                photo to remove it.
-              </small>
-              <div className="thumbs">
-                {d.photos.map((n, i) => (
-                  <button
-                    key={i}
-                    type="button"
-                    disabled={busy}
-                    aria-label={'Remove photo ' + (i + 1)}
-                    onClick={() =>
-                      c(
-                        'photos',
-                        d.photos.filter((_, j) => i !== j),
-                      )
-                    }
-                  >
-                    <img alt={'Selected photo ' + (i + 1)} src={n} />
-                    <span className="thumb-remove">×</span>
-                  </button>
-                ))}
-              </div>
-            </div>
+            {managed ? (
+              <UploadFields {...{ d, ensureDraft, update, busy, working, err, errors }} />
+            ) : (
+              <>
+                <div className={'wide field ' + (err.reel ? 'error' : '')}>
+                  <span>
+                    {t('Shop video')} · {t('Optional')}
+                  </span>
+                  {d.reel && (
+                    <>
+                      <Walkthrough file={d.reel} poster={d.photos[0]} />
+                      <button
+                        type="button"
+                        className="text-link danger"
+                        disabled={busy}
+                        onClick={() => c('reel', null)}
+                      >
+                        {t('Remove video')}
+                      </button>
+                    </>
+                  )}
+                  <label className="upload drop">
+                    <Video size={24} />
+                    {t(d.reel ? 'Replace video' : 'Add a walkthrough')}
+                    <input
+                      aria-label="Shop video"
+                      type="file"
+                      accept="video/mp4,video/webm,video/quicktime"
+                      disabled={busy}
+                      onChange={(e) => attach(e, 'reel')}
+                    />
+                  </label>
+                  {progress && <p role="status">{progress}</p>}
+                  {err.reel && <small role="alert">{err.reel}</small>}
+                  <small>
+                    Up to 100 MB. Clips over 900 KB or 15 seconds become silent previews of the
+                    first 15 seconds.
+                  </small>
+                </div>
+                <div className={'wide field ' + (err.photos ? 'error' : '')}>
+                  <span>{t('Shop photos')}</span>
+                  <label className="upload drop">
+                    <ImagePlus size={23} />
+                    {t('Add photos')}
+                    <input
+                      aria-label="Shop photos"
+                      type="file"
+                      multiple
+                      accept="image/png,image/jpeg,image/webp"
+                      disabled={busy || d.photos.length >= 3}
+                      onChange={choose}
+                    />
+                  </label>
+                  {err.photos && <small role="alert">{err.photos}</small>}
+                  <small>
+                    Choose up to 3 JPEG, PNG or WebP photos, 8 MB each. The first is the cover.
+                    Click a photo to remove it.
+                  </small>
+                  <div className="thumbs">
+                    {d.photos.map((n, i) => (
+                      <button
+                        key={i}
+                        type="button"
+                        disabled={busy}
+                        aria-label={'Remove photo ' + (i + 1)}
+                        onClick={() =>
+                          c(
+                            'photos',
+                            d.photos.filter((_, j) => i !== j),
+                          )
+                        }
+                      >
+                        <img alt={'Selected photo ' + (i + 1)} src={n} />
+                        <span className="thumb-remove">×</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </>
+            )}
             <Field label={t('Listing title')} error={err.title} wide>
               <input
                 name="title"

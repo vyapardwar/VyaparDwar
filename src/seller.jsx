@@ -1,18 +1,23 @@
+import { UploadFields } from './upload-fields.jsx'
+import { Walkthrough, useShopVideo } from './media.jsx'
+import { prepareReel } from './reel.mjs'
+import { saveListing, fullListing, openMediaDraft } from './backend.mjs'
+import { indianMobile, friendly } from './validation.mjs'
+import { readPhoto, coverPhoto } from './photos.mjs'
 import { useState, useRef } from 'react'
 import {
   ArrowRight,
   Check,
   Plus,
   Store,
-  FileText,
+  Video,
   ChevronLeft,
-  ShieldCheck,
+  UserRound,
   ImagePlus,
   ClipboardList,
 } from 'lucide-react'
 import {
   categories,
-  initialListings,
   blank,
   checkStep,
   money,
@@ -23,32 +28,101 @@ import {
   includes,
 } from './model.mjs'
 import { useApp, Field, InfoBox, Back, Modal, Action, photo } from './ui.jsx'
-import { Figures, LocationFields } from './buyer.jsx'
+import { ShopGrid, Figures, LocationFields } from './buyer.jsx'
 
+function QuickPick({
+  name,
+  label,
+  value,
+  change,
+  choices,
+  error,
+  hint,
+  format = (n) => n,
+  max = 10,
+  wide = false,
+}) {
+  const { t } = useApp()
+  const normal = choices.map(String)
+  const [manual, setManual] = useState(!!value && !normal.includes(String(value)))
+  const custom = manual || (!!value && !normal.includes(String(value)))
+  return (
+    <div className={'field ' + (error ? 'error ' : '') + (wide ? 'wide' : '')}>
+      <span>{label}</span>
+      <select
+        aria-label={label}
+        name={name}
+        value={custom ? 'custom' : value}
+        onChange={(e) => {
+          const other = e.target.value === 'custom'
+          setManual(other)
+          change(name, other ? '' : e.target.value)
+        }}
+      >
+        <option value="">{t('Select')}</option>
+        {normal.map((v) => (
+          <option key={v} value={v}>
+            {format(Number(v))}
+          </option>
+        ))}
+        <option value="custom">{t('Enter exact value')}</option>
+      </select>
+      {custom && (
+        <input
+          autoFocus
+          aria-label={t('Enter exact value') + ' · ' + label}
+          inputMode="numeric"
+          value={value}
+          maxLength={max}
+          placeholder={t('Enter exact value')}
+          onChange={(e) => change(name, e.target.value.replaceAll(',', '').trim())}
+        />
+      )}
+      {error ? <small role="alert">{error}</small> : hint && <small>{hint}</small>}
+    </div>
+  )
+}
 function Review({ s }) {
+  const clip = useShopVideo(s)
   const { t } = useApp()
   return (
     <section className="review">
+      {s.reel && <Walkthrough file={clip.url} poster={clip.poster || s.photos[0]} />}
+      {s.mediaManaged && s.hasReel && clip.status !== 'ready' && (
+        <p role="status">
+          {clip.status === 'failed'
+            ? 'Video processing failed. The seller can retry from Edit.'
+            : 'Video processing…'}
+        </p>
+      )}
       <div className="review-title">
         <img src={photo(s.photos[0])} alt="" />
         <div>
           <h3>{s.title}</h3>
           <p>
-            {s.area}, {s.city}, {s.state}
+            {s.area}, {s.city}, {s.state} · {s.pin}
           </p>
           <strong>{money(+s.price)}</strong>
         </div>
       </div>
       <p>
-        {t(categories[s.category])} · {s.years} {t('years')}
+        {s.otherCategory || t(categories[s.category])} · {s.years} {t('years')}
       </p>
       <p>{s.description}</p>
       <Figures s={s} />
+      <p>
+        {s.portrait && <img className="portrait" src={s.portrait} alt="Seller" />}
+        <b>Listing contact</b>
+        <br />
+        {s.sellerName} · {s.sellerPhone} (unverified)
+        <br />
+        {s.address}
+      </p>
       <p className="fine">{t("Estimate based on seller's figures")}</p>
       {s.photos.length > 1 && (
         <div className="thumbs">
-          {s.photos.map((n) => (
-            <img src={photo(n)} key={n} alt="Shop" />
+          {s.photos.map((n, i) => (
+            <img src={photo(n)} key={i} alt="Shop" />
           ))}
         </div>
       )}
@@ -67,52 +141,138 @@ function Review({ s }) {
 }
 
 export function Sell() {
-  const { t, param, listings, setListings, go, persona, notify } = useApp()
+  const { t, param, origin, listings, session, go, persona, notify } = useApp()
   const edit = listings.find(
-    (s) => s.id === +param && s.mine && !['sold', 'removed'].includes(s.status),
+    (s) => s.id === param && s.mine && !['sold', 'removed'].includes(s.status),
   )
-  const [d, update] = useState(edit || blank)
-  const [step, changeStep] = useState(0)
+  const chosen = param === 'new' && /^([1-9]|1[0-4])$/.test(origin) ? origin : ''
+  const [d, update] = useState(() => ({
+    ...blank,
+    category: chosen,
+    sellerName: session.profile?.name || '',
+    sellerPhone: session.profile?.phone || '',
+    address: '',
+    ...edit,
+    annualRevenue: edit?.annualRevenue ?? (edit?.sales ? String(+edit.sales * 12) : ''),
+  }))
+  const [step, changeStep] = useState(chosen || edit?.category ? 0 : -1)
+  const [progress, setProgress] = useState('')
+  const [hasLoan, setHasLoan] = useState(!!d.loan && d.loan !== 'None')
+  const [writeReason, setWriteReason] = useState(false)
+  const reasons = [
+    'Moving to another city',
+    'Family commitments',
+    'Retirement',
+    'Starting another business',
+    'Health reasons',
+    'Financial reasons',
+  ]
   const [err, errors] = useState({})
-  const [selecting, select] = useState(false)
+  const [busy, working] = useState(false)
+  const [failure, fail] = useState('')
   const heading = useRef()
-  const names = ['Business details', 'Location', 'Finances', 'Handover', 'Review']
+  const names = ['Show your shop', 'Location', 'Finances', 'Handover', 'Review']
   const steps = names.map(t)
   const c = (k, v) => {
     update((old) => ({ ...old, [k]: v }))
     errors((old) => ({ ...old, [k]: '' }))
   }
-  const num = (k, other = {}) => ({
-    inputMode: 'numeric',
-    maxLength: 13,
-    value: d[k],
-    onChange: (e) => c(k, e.target.value.replaceAll(',', '')),
-    ...other,
-  })
+  const pick = (name, label, choices, extra = {}) => (
+    <QuickPick
+      key={name}
+      name={name}
+      label={t(label)}
+      choices={choices}
+      value={d[name]}
+      change={c}
+      error={err[name]}
+      {...extra}
+    />
+  )
+  const managed = !!__MEDIA_API__ && (!edit || edit.mediaManaged)
+  const draftRequest = useRef(null)
+  async function ensureDraft() {
+    if (!managed || d.id) return d
+    try {
+      draftRequest.current ??= openMediaDraft(d.category)
+      const ref = await draftRequest.current
+      update((old) => ({ ...old, ...ref }))
+      return { ...d, ...ref }
+    } catch (error) {
+      draftRequest.current = null
+      throw error
+    }
+  }
+  async function attach(e, field) {
+    const file = e.target.files?.[0]
+    e.target.value = ''
+    if (!file) return
+    working(true)
+    errors((old) => ({ ...old, [field]: '' }))
+    try {
+      const result =
+        field === 'reel'
+          ? await prepareReel(file, setProgress)
+          : await coverPhoto(await readPhoto(file))
+      c(field, result)
+    } catch (err) {
+      errors((old) => ({ ...old, [field]: friendly(err) }))
+    } finally {
+      working(false)
+      setProgress('')
+    }
+  }
   const setStep = (n) => {
     changeStep(n)
     errors({})
     window.scrollTo(0, 0)
     heading.current?.focus({ preventScroll: true })
   }
-  function save(status) {
-    const entry = {
-      ...d,
-      id: edit?.id || Math.max(0, ...listings.map((s) => s.id)) + 1,
-      status,
-      mine: true,
+  async function save(status) {
+    if (busy) return
+    working(true)
+    fail('')
+    try {
+      if (managed) await saveListing(await ensureDraft(), status, '')
+      else await saveListing(d, status, await coverPhoto(d.photos[0]))
+      notify(status === 'draft' ? 'Draft saved.' : 'Your business has been submitted for review.')
+      go('dashboard')
+    } catch (e) {
+      fail(friendly(e))
+      heading.current?.scrollIntoView({ block: 'center' })
+    } finally {
+      working(false)
     }
-    setListings((old) => [entry, ...old.filter((s) => s.id !== entry.id)])
-    notify(
-      status === 'draft'
-        ? 'Draft saved for this visit.'
-        : 'Example submitted. Open Admin preview to review it.',
-    )
-    go('dashboard')
+  }
+  async function choose(e) {
+    const files = Array.from(e.target.files)
+    e.target.value = ''
+    if (files.length + d.photos.length > 3) {
+      errors((old) => ({ ...old, photos: 'Choose up to three photos.' }))
+      return
+    }
+    if (!files.length) return
+    working(true)
+    try {
+      const next = [...d.photos]
+      for (const file of files) next.push(await readPhoto(file))
+      c('photos', next)
+    } catch (e) {
+      errors((old) => ({ ...old, photos: friendly(e) }))
+    } finally {
+      working(false)
+    }
   }
   function next(e) {
     e.preventDefault()
+    if (busy) return
+    fail('')
     const errs = checkStep(d, step)
+    if (step === 1) {
+      if (!d.sellerName.trim()) errs.sellerName = 'Enter your contact name.'
+      if (!indianMobile(d.sellerPhone)) errs.sellerPhone = 'Enter a valid Indian mobile number.'
+      if (!d.address.trim()) errs.address = 'Enter the shop address.'
+    }
     if (Object.keys(errs).length) {
       errors(errs)
       requestAnimationFrame(() =>
@@ -124,43 +284,58 @@ export function Sell() {
       save('pending')
       return
     }
+    if (
+      step === 2 &&
+      Number(d.stockValue) > 0 &&
+      !d.included.split(',').some((i) => i.trim() === 'Stock')
+    ) {
+      const updated = ['Stock', d.included].filter(Boolean).join(', ')
+      if (updated.length <= 500) c('included', updated)
+    }
     setStep(step + 1)
   }
-  if (!param && persona !== 'seller')
+  if (step === -1 && (!param || param === 'new' || edit))
+    return (
+      <section className="container page shop-picker">
+        <Back to={edit ? 'dashboard' : 'home'} />
+        <h1>{t('What are you selling?')}</h1>
+        <p className="lead">{t('Choose your shop type to add a video and photos.')}</p>
+        <ShopGrid
+          chosen={d.category}
+          onChoose={(key) => {
+            c('category', key)
+            if (key !== '14') c('otherCategory', '')
+            setStep(0)
+          }}
+        />
+        {persona === 'seller' && (
+          <a className="text-link" href="#dashboard">
+            {t('My listings')} <ArrowRight size={16} />
+          </a>
+        )}
+      </section>
+    )
+  if (persona !== 'seller')
     return (
       <section className="container narrow page">
-        <Back />
+        <button type="button" className="back" onClick={() => setStep(-1)}>
+          <ChevronLeft size={17} />
+          {t('Change category')}
+        </button>
         <div className="box start">
           <div className="step-icon">
-            <Store size={28} />
+            <Store size={26} />
           </div>
-          <h1>{t('Sell your business')}</h1>
-          <p>
-            {t('Register, verify your details and list for free.')} {t('Asking price')} ≤{' '}
-            {money(MAX)}.
-          </p>
-          <ol className="start-list">
-            {[
-              [FileText, 'Register as seller', 'Name, email and phone number'],
-              [ShieldCheck, 'Verify ownership', 'ID and proof of your business'],
-              [ClipboardList, 'Add a listing', 'Photos, location, figures and handover'],
-            ].map(([I, name, note]) => (
-              <li key={name}>
-                <I size={21} />
-                <div>
-                  <b>{t(name)}</b>
-                  <p>{t(note)}</p>
-                </div>
-              </li>
-            ))}
-          </ol>
+          <h1>{t(categories[d.category])}</h1>
+          <p>{t('Use a verified seller account to upload your shop video and photos.')}</p>
           <div className="actions">
-            <Action primary href="register/seller" label={t('Register as seller')} />
-            <Action href="login/seller" label={t('Log in')} />
+            <Action
+              primary
+              href={'register/seller/' + d.category}
+              label={t('Register as seller')}
+            />
+            <Action href={'login/seller/' + d.category} label={t('Log in')} />
           </div>
-          <a className="text-link" href="#sell/new">
-            {t('Preview listing form')} <ArrowRight size={17} />
-          </a>
         </div>
       </section>
     )
@@ -173,17 +348,13 @@ export function Sell() {
     )
   return (
     <section className="container page wizard">
-      {step > 0 ? (
-        <button type="button" className="back" onClick={() => setStep(step - 1)}>
-          <ChevronLeft size={17} />
-          {t('Back')}
-        </button>
-      ) : (
-        <Back to={edit ? 'dashboard' : 'home'} />
-      )}
+      <button type="button" className="back" disabled={busy} onClick={() => setStep(step - 1)}>
+        <ChevronLeft size={17} />
+        {t('Back')}
+      </button>
       <div className="spread">
         <h1>{t(edit ? 'Edit listing' : 'Sell your business')}</h1>
-        <button type="button" className="text-link" onClick={() => save('draft')}>
+        <button type="button" className="text-link" disabled={busy} onClick={() => save('draft')}>
           {t('Save draft')}
         </button>
       </div>
@@ -194,63 +365,140 @@ export function Sell() {
         <b>{Math.round(((step + 1) * 100) / steps.length)}%</b>
       </div>
       <progress max="5" value={step + 1} aria-label={steps[step]} />
-      <form noValidate className="box form-box" onSubmit={next}>
+      <form noValidate className="box form-box shop-form" onSubmit={next}>
         <div className="spread">
           <h2 tabIndex="-1" ref={heading}>
             {steps[step]}
           </h2>
-          {!edit && step === 0 && (
-            <button
-              className="text-link"
-              type="button"
-              onClick={() => {
-                const { id, ...item } = initialListings[4]
-                update({ ...item, mine: true, title: 'Momo cart with equipment' })
-                errors({})
-              }}
-            >
-              {t('Use example')}
-            </button>
-          )}
         </div>
         <p className="fine">
-          {t(
-            'Design preview. Use sample information only. Your changes disappear when you refresh.',
-          )}
+          {t('Keep private details out of public descriptions, videos and photos.')}
         </p>
+        {failure && (
+          <p className="account-error" role="alert">
+            {failure}
+          </p>
+        )}
         {step === 0 && (
           <div className="fields">
-            <Field label={t('Category')} error={err.category}>
-              <select value={d.category} onChange={(e) => c('category', e.target.value)}>
-                <option value="">{t('Choose a category')}</option>
-                {categories.slice(1).map((v, i) => (
-                  <option key={v} value={i + 1}>
-                    {t(v)}
-                  </option>
-                ))}
-              </select>
-            </Field>
-            <Field
-              label={t('Years in business')}
-              error={err.years}
-              hint="Enter 0 for less than one year."
-            >
-              <input {...num('years', { placeholder: '3', maxLength: 3 })} />
-            </Field>
-            <Field
-              label={t('Listing title')}
-              wide
-              error={err.title}
-              hint="Leave out names, exact addresses and phone numbers."
-            >
+            <div className="spread wide selected-shop">
+              <b>{t(categories[d.category])}</b>
+              <button
+                type="button"
+                className="text-link"
+                disabled={busy}
+                onClick={() => setStep(-1)}
+              >
+                {t('Change category')}
+              </button>
+            </div>
+            {d.category === '14' && (
+              <Field label={t('Shop type')} error={err.otherCategory} wide>
+                <input
+                  name="otherCategory"
+                  value={d.otherCategory}
+                  onChange={(e) => c('otherCategory', e.target.value)}
+                  maxLength={55}
+                  placeholder="e.g. Pet grooming studio"
+                />
+              </Field>
+            )}
+            {managed ? (
+              <UploadFields {...{ d, ensureDraft, update, busy, working, err, errors }} />
+            ) : (
+              <>
+                <div className={'wide field ' + (err.reel ? 'error' : '')}>
+                  <span>
+                    {t('Shop video')} · {t('Optional')}
+                  </span>
+                  {d.reel && (
+                    <>
+                      <Walkthrough file={d.reel} poster={d.photos[0]} />
+                      <button
+                        type="button"
+                        className="text-link danger"
+                        disabled={busy}
+                        onClick={() => c('reel', null)}
+                      >
+                        {t('Remove video')}
+                      </button>
+                    </>
+                  )}
+                  <label className="upload drop">
+                    <Video size={24} />
+                    {t(d.reel ? 'Replace video' : 'Add a walkthrough')}
+                    <input
+                      aria-label="Shop video"
+                      type="file"
+                      accept="video/mp4,video/webm,video/quicktime"
+                      disabled={busy}
+                      onChange={(e) => attach(e, 'reel')}
+                    />
+                  </label>
+                  {progress && <p role="status">{progress}</p>}
+                  {err.reel && <small role="alert">{err.reel}</small>}
+                  <small>
+                    Up to 100 MB. Clips over 900 KB or 15 seconds become silent previews of the
+                    first 15 seconds.
+                  </small>
+                </div>
+                <div className={'wide field ' + (err.photos ? 'error' : '')}>
+                  <span>{t('Shop photos')}</span>
+                  <label className="upload drop">
+                    <ImagePlus size={23} />
+                    {t('Add photos')}
+                    <input
+                      aria-label="Shop photos"
+                      type="file"
+                      multiple
+                      accept="image/png,image/jpeg,image/webp"
+                      disabled={busy || d.photos.length >= 3}
+                      onChange={choose}
+                    />
+                  </label>
+                  {err.photos && <small role="alert">{err.photos}</small>}
+                  <small>
+                    Choose up to 3 JPEG, PNG or WebP photos, 8 MB each. The first is the cover.
+                    Click a photo to remove it.
+                  </small>
+                  <div className="thumbs">
+                    {d.photos.map((n, i) => (
+                      <button
+                        key={i}
+                        type="button"
+                        disabled={busy}
+                        aria-label={'Remove photo ' + (i + 1)}
+                        onClick={() =>
+                          c(
+                            'photos',
+                            d.photos.filter((_, j) => i !== j),
+                          )
+                        }
+                      >
+                        <img alt={'Selected photo ' + (i + 1)} src={n} />
+                        <span className="thumb-remove">×</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </>
+            )}
+            <Field label={t('Listing title')} error={err.title} wide>
               <input
+                name="title"
+                maxLength={85}
                 value={d.title}
                 placeholder="e.g. Running bakery near the market"
-                maxLength={85}
                 onChange={(e) => c('title', e.target.value)}
               />
             </Field>
-            <Field wide label={t('Description')}>
+            {pick(
+              'years',
+              'Years in business',
+              Array.from({ length: 21 }, (_, i) => i),
+              { max: 3, format: (v) => (v === 0 ? 'Under 1 year' : v), wide: true },
+            )}
+            <Field wide label={t('Description') + ' · ' + t('Optional')}>
               <textarea
                 maxLength={650}
                 value={d.description}
@@ -258,68 +506,185 @@ export function Sell() {
                 onChange={(e) => c('description', e.target.value)}
               />
             </Field>
-            <div className={'wide field ' + (err.photos ? 'error' : '')}>
-              <span>{t('Shop photos')}</span>
-              <button type="button" className="upload" onClick={() => select(true)}>
-                <ImagePlus size={23} />
-                {t('Choose sample photos')}
-              </button>
-              {err.photos && <small role="alert">{err.photos}</small>}
-              <small>Pick from examples. The first one is your cover. Uploads are off.</small>
-              <div className="thumbs">
-                {d.photos.map((n, i) => (
-                  <img src={photo(n)} key={n} alt={'Selected photo ' + (i + 1)} />
-                ))}
-              </div>
-            </div>
           </div>
         )}
         {step === 1 && (
           <div className="fields">
             <LocationFields values={d} change={c} errors={err} examples />
+            {pick(
+              'sqft',
+              'Shop area',
+              [
+                50, 80, 100, 120, 150, 200, 250, 300, 400, 500, 600, 750, 800, 1000, 1200, 1500,
+                2000, 2500, 3000, 5000,
+              ],
+              { max: 7, format: (n) => n + ' sq ft' },
+            )}
             <div className="wide">
               <InfoBox>
-                Only signed-in buyers will be able to request these private details. The three
-                fields below are locked in this preview.
+                Reviewers and buyers with verified email addresses can see these details. Buyers
+                have access only while the listing is active.
               </InfoBox>
             </div>
-            <Field label={t('Seller name')}>
-              <input readOnly placeholder="Example owner" />
+            <div className="field wide">
+              <span>
+                {t('Seller photo')} · {t('Optional')}
+              </span>
+              {d.portrait ? (
+                <div className="actions">
+                  <img className="portrait" src={d.portrait} alt="Seller" />
+                  <button
+                    type="button"
+                    className="text-link danger"
+                    onClick={() => c('portrait', '')}
+                  >
+                    {t('Remove')}
+                  </button>
+                </div>
+              ) : (
+                <label className="upload drop">
+                  <UserRound size={21} />
+                  {t('Add seller photo')}
+                  <input
+                    aria-label="Seller photo"
+                    type="file"
+                    accept="image/jpeg,image/webp,image/png"
+                    disabled={busy}
+                    onChange={(e) => attach(e, 'portrait')}
+                  />
+                </label>
+              )}
+              {err.portrait && (
+                <small role="alert" className="danger">
+                  {err.portrait}
+                </small>
+              )}
+            </div>
+            <Field label={t('Seller name')} error={err.sellerName}>
+              <input
+                maxLength={80}
+                value={d.sellerName}
+                onChange={(e) => c('sellerName', e.target.value)}
+                autoComplete="name"
+              />
             </Field>
-            <Field label={t('Phone number')}>
-              <input readOnly placeholder="+91 XXXXX XXXXX" />
+            <Field label={t('Phone number')} error={err.sellerPhone}>
+              <input
+                type="tel"
+                maxLength={24}
+                value={d.sellerPhone}
+                onChange={(e) => c('sellerPhone', e.target.value)}
+                autoComplete="tel"
+              />
             </Field>
-            <Field label={t('Exact address')} wide>
-              <input readOnly placeholder="Shop number, building and street" />
+            <Field label={t('Exact address')} error={err.address} wide>
+              <input
+                maxLength={250}
+                value={d.address}
+                onChange={(e) => c('address', e.target.value)}
+                placeholder="Shop number, building and street"
+              />
             </Field>
           </div>
         )}
         {step === 2 && (
           <div className="fields">
-            {['price', 'rent', 'sales', 'expenses'].map((k, i) => (
-              <Field
-                key={k}
-                label={
-                  t(['Asking price', 'Monthly rent', 'Monthly sales', 'Other expenses'][i]) + ' (₹)'
-                }
-                error={err[k]}
-                hint={
-                  [
-                    'Maximum ' + money(MAX),
-                    'Enter 0 if there is no rent.',
-                    'Average monthly sales',
-                    'Exclude rent to avoid counting it twice.',
-                  ][i]
-                }
-              >
-                <input {...num(k, { placeholder: ['300000', '15000', '80000', '45000'][i] })} />
-              </Field>
-            ))}
+            {pick(
+              'price',
+              'Asking price',
+              [
+                10000,
+                25000,
+                50000,
+                75000,
+                100000,
+                150000,
+                200000,
+                250000,
+                300000,
+                400000,
+                500000,
+                700000,
+                1000000,
+                1500000,
+                2000000,
+                2500000,
+                3000000,
+                MAX,
+              ],
+              { format: money, hint: 'Maximum ' + money(MAX) },
+            )}
+            {pick(
+              'rent',
+              'Monthly rent',
+              [
+                0, 3000, 5000, 8000, 10000, 12000, 15000, 20000, 25000, 30000, 40000, 50000, 75000,
+                100000,
+              ],
+              { format: money },
+            )}
+            {pick(
+              'annualRevenue',
+              'Annual revenue',
+              [
+                0, 100000, 200000, 300000, 500000, 600000, 1000000, 1200000, 1500000, 2000000,
+                2500000, 3000000, 5000000, 7500000, 10000000,
+              ],
+              { format: money, hint: 'Total sales for the last 12 months.' },
+            )}
+            {pick(
+              'expenses',
+              'Other monthly expenses',
+              [
+                0, 5000, 10000, 15000, 20000, 30000, 40000, 50000, 75000, 100000, 150000, 200000,
+                300000, 500000,
+              ],
+              { format: money, hint: 'Include costs of goods and wages. Leave out rent.' },
+            )}
+            {pick(
+              'stockValue',
+              'Stock included',
+              [
+                0, 5000, 10000, 20000, 25000, 50000, 75000, 100000, 150000, 200000, 300000, 500000,
+                1000000,
+              ],
+              { format: money, hint: 'Value of goods included in this sale. Choose ₹0 if none.' },
+            )}
+            <div className="field">
+              <span>{t('Outstanding loan?')}</span>
+              <div className="segments">
+                {[false, true].map((v) => (
+                  <button
+                    type="button"
+                    key={String(v)}
+                    aria-pressed={v ? !!hasLoan : d.loan === 'None'}
+                    onClick={() => {
+                      setHasLoan(v)
+                      c('loan', v ? '' : 'None')
+                    }}
+                  >
+                    {t(v ? 'Yes' : 'No')}
+                  </button>
+                ))}
+              </div>
+              {!hasLoan && err.loan && (
+                <small className="danger" role="alert">
+                  {err.loan}
+                </small>
+              )}
+            </div>
+            {hasLoan &&
+              pick(
+                'loan',
+                'Outstanding balance',
+                [10000, 25000, 50000, 100000, 200000, 300000, 500000, 1000000],
+                { format: money, wide: true },
+              )}
             <div className="math wide">
               <div>
                 <span>{t('Monthly profit')}</span>
                 <strong>
-                  {['sales', 'rent', 'expenses'].every((k) => /^\d+$/.test(d[k]))
+                  {['annualRevenue', 'rent', 'expenses'].every((k) => /^\d+$/.test(d[k]))
                     ? money(profit(d))
                     : '—'}
                 </strong>
@@ -327,39 +692,42 @@ export function Sell() {
               <div>
                 <span>{t('Annual ROI')}</span>
                 <strong>
-                  {!Object.keys(checkStep(d, 2)).filter((k) => k !== 'loan').length
+                  {['price', 'annualRevenue', 'rent', 'expenses'].every((k) =>
+                    /^\d+$/.test(d[k]),
+                  ) && +d.price > 0
                     ? roi(d) + '%'
                     : '—'}
                 </strong>
               </div>
               <p className="fine wide">
-                Profit equals sales minus rent and other expenses. ROI compares annual profit with
-                the asking price.
+                Estimated monthly profit uses annual revenue divided by 12, less rent and expenses.
+                ROI compares annual profit with the asking price.
               </p>
             </div>
-            <Field
-              wide
-              label={t('Loan or mortgage')}
-              error={err.loan}
-              hint="Describe the type and balance or enter None. Leave out account numbers."
-            >
-              <input maxLength={140} value={d.loan} onChange={(e) => c('loan', e.target.value)} />
-            </Field>
           </div>
         )}
         {step === 3 && (
           <div className="fields">
             <div className="wide">
+              <h3>{t('What’s included')}</h3>
               <div className="chips">
                 {includes.map((item) => (
                   <button
                     type="button"
                     key={item}
+                    aria-pressed={d.included
+                      .split(',')
+                      .map((s) => s.trim())
+                      .includes(item)}
                     onClick={() => {
                       const list = d.included
                         .split(',')
                         .map((v) => v.trim())
                         .filter(Boolean)
+                      if (item === 'Stock' && list.includes(item) && Number(d.stockValue) > 0) {
+                        notify('Set stock value to ₹0 in Finances to remove stock.')
+                        return
+                      }
                       c(
                         'included',
                         (list.includes(item)
@@ -390,14 +758,39 @@ export function Sell() {
                 onChange={(e) => c('included', e.target.value)}
               />
             </Field>
-            <Field wide label={t('Reason for selling')} error={err.reason}>
-              <input
-                maxLength={240}
-                placeholder="e.g. Relocating to another city"
-                value={d.reason}
-                onChange={(e) => c('reason', e.target.value)}
-              />
-            </Field>
+            <div className="field wide">
+              <span>{t('Reason for selling')}</span>
+              <select
+                name="reason"
+                aria-label={t('Reason for selling')}
+                value={
+                  writeReason || (d.reason && !reasons.includes(d.reason)) ? 'custom' : d.reason
+                }
+                onChange={(e) => {
+                  setWriteReason(e.target.value === 'custom')
+                  c('reason', e.target.value === 'custom' ? '' : e.target.value)
+                }}
+              >
+                <option value="">{t('Select')}</option>
+                {reasons.map((r) => (
+                  <option key={r}>{r}</option>
+                ))}
+                <option value="custom">{t('Other')}</option>
+              </select>
+              {(writeReason || (d.reason && !reasons.includes(d.reason))) && (
+                <input
+                  maxLength={240}
+                  aria-label="Other reason"
+                  value={d.reason}
+                  onChange={(e) => c('reason', e.target.value)}
+                />
+              )}
+              {err.reason && (
+                <small role="alert" className="danger">
+                  {err.reason}
+                </small>
+              )}
+            </div>
             <Field wide label={t('Handover support')}>
               <select value={d.support} onChange={(e) => c('support', e.target.value)}>
                 {[
@@ -419,7 +812,8 @@ export function Sell() {
           <>
             <Review s={d} />
             <InfoBox>
-              This goes to the example review queue. It will not publish anything online.
+              By submitting, you agree to share your contact details with buyers who have verified
+              their email once your listing is approved.
             </InfoBox>
           </>
         )}
@@ -427,63 +821,57 @@ export function Sell() {
           <button
             type="button"
             className="text-link"
-            onClick={() => (step ? setStep(step - 1) : go(edit ? 'dashboard' : 'home'))}
+            disabled={busy}
+            onClick={() => setStep(step - 1)}
           >
             <ChevronLeft size={17} />
             {t('Back')}
           </button>
-          <button className="btn primary">
+          <button disabled={busy} className="btn primary">
             {t(step === 4 ? 'Submit for review' : 'Continue')}
             <ArrowRight size={18} />
           </button>
         </div>
       </form>
-      {selecting && (
-        <Modal title={t('Shop photos')} close={() => select(false)}>
-          <div className="sample-photos">
-            {initialListings.map((s, i) => (
-              <button
-                key={i}
-                aria-pressed={d.photos.includes(i)}
-                onClick={() =>
-                  c(
-                    'photos',
-                    d.photos.includes(i) ? d.photos.filter((n) => n !== i) : [...d.photos, i],
-                  )
-                }
-              >
-                <img src={photo(i)} alt={s.title} />
-                {d.photos.includes(i) && <Check size={20} />}
-              </button>
-            ))}
-          </div>
-          <button className="btn primary w-full" onClick={() => select(false)}>
-            {t('Done')}
-          </button>
-        </Modal>
-      )}
     </section>
   )
 }
 function ListingDesk({ admin = false }) {
-  const { listings, setListings, t, notify } = useApp()
+  const { listings, changeStatus, t, notify, session } = useApp()
   const [scope, filter] = useState(admin ? 'pending' : 'all')
   const [modal, open] = useState(null)
   const all = listings.filter((s) => (admin ? s.status !== 'draft' : s.mine))
   const entries = all.filter((s) => scope === 'all' || s.status === scope)
-  const change = (s, status) => {
-    setListings((current) =>
-      status === 'delete'
-        ? current.filter((n) => n.id !== s.id)
-        : current.map((n) => (n.id === s.id ? { ...n, status } : n)),
-    )
-    open(null)
-    notify(status === 'delete' ? 'Example deleted' : s.title + ' · ' + statuses[status])
+  const [busy, setBusy] = useState(false)
+  const change = async (s, status) => {
+    if (busy) return
+    setBusy(true)
+    try {
+      await changeStatus(s, status)
+      open(null)
+      notify(status === 'delete' ? 'Listing deleted.' : s.title + ' · ' + statuses[status])
+    } catch (e) {
+      open(null)
+      notify(friendly(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+  async function review(s) {
+    setBusy(true)
+    try {
+      open({ s: await fullListing(s) })
+    } catch (e) {
+      notify(friendly(e))
+    } finally {
+      setBusy(false)
+    }
   }
   function actions(s) {
     const button = (name, status, condition = true, danger = false) =>
       condition && (
         <button
+          disabled={busy}
           className={'text-link' + (danger ? ' danger' : '')}
           onClick={() =>
             ['delete', 'sold', 'removed'].includes(status)
@@ -498,12 +886,15 @@ function ListingDesk({ admin = false }) {
       <div className="row-actions">
         {admin ? (
           <>
-            <button className="text-link" onClick={() => open({ s })}>
+            <button className="text-link" disabled={busy} onClick={() => review(s)}>
               {t('Review')}
             </button>
-            {button('Approve', 'active', s.status === 'pending')}
-            {button('Request changes', 'returned', s.status === 'pending')}
-            {button('Remove', 'removed', ['active', 'pending', 'paused'].includes(s.status), true)}
+            {button(
+              'Remove',
+              'removed',
+              !s.mine && ['active', 'pending', 'paused'].includes(s.status),
+              true,
+            )}
           </>
         ) : (
           <>
@@ -525,7 +916,7 @@ function ListingDesk({ admin = false }) {
     <section className="container page desk">
       <Back />
       <div className="spread">
-        <h1>{t(admin ? 'Admin preview' : 'My listings')}</h1>
+        <h1>{t(admin ? 'Review queue' : 'My listings')}</h1>
         {admin ? (
           <button
             onClick={() => filter(scope === 'pending' ? 'all' : 'pending')}
@@ -539,9 +930,15 @@ function ListingDesk({ admin = false }) {
       </div>
       <InfoBox>
         {admin
-          ? 'Sample review queue. Check for identifying signs and contact information in photos and descriptions before approving. No private documents are available.'
-          : 'Sample seller dashboard. Changes only last until you reload. Editing a listed business sends it back for review when submitted.'}
+          ? 'Check the full video, photos, public text and contact details. Check ownership and phone details independently before approval. You cannot approve your own listings.'
+          : 'Saving an edit takes a business offline until it is approved again.'}
       </InfoBox>
+      {admin && (
+        <div className="actions review-actions">
+          <Action href="broker-review" label="Broker reviews" />
+          <Action href="inbox" label="Support inbox" />
+        </div>
+      )}
       <div className="desk-list">
         {entries.map((s) => (
           <article className="box desk-row" key={s.id}>
@@ -567,22 +964,27 @@ function ListingDesk({ admin = false }) {
           <h2>{admin ? 'Review queue is empty' : 'No listings yet'}</h2>
         </div>
       )}
-      <a className="text-link" href={admin ? '#dashboard' : '#admin'}>
-        {t(admin ? 'My listings' : 'Admin preview')}
-        <ArrowRight size={16} />
-      </a>
+      {!admin && session.admin && (
+        <a className="text-link" href="#admin">
+          {t('Review queue')} <ArrowRight size={16} />
+        </a>
+      )}
       {modal && (
         <Modal title={t(modal.name || 'Review')} close={() => open(null)}>
           {modal.status ? (
             <>
               <p>
-                {modal.name} “{modal.s.title}” in this example?
+                {modal.name} “{modal.s.title}”?
               </p>
               <div className="spread form-end">
                 <button className="text-link" onClick={() => open(null)}>
                   Cancel
                 </button>
-                <button className="btn primary" onClick={() => change(modal.s, modal.status)}>
+                <button
+                  className="btn primary"
+                  disabled={busy}
+                  onClick={() => change(modal.s, modal.status)}
+                >
                   {modal.name}
                 </button>
               </div>
@@ -590,12 +992,20 @@ function ListingDesk({ admin = false }) {
           ) : (
             <>
               <Review s={modal.s} />
-              {modal.s.status === 'pending' && (
+              {!modal.s.mine && modal.s.status === 'pending' && (
                 <div className="spread form-end">
-                  <button className="text-link" onClick={() => change(modal.s, 'returned')}>
+                  <button
+                    className="text-link"
+                    disabled={busy}
+                    onClick={() => change(modal.s, 'returned')}
+                  >
                     {t('Request changes')}
                   </button>
-                  <button className="btn primary" onClick={() => change(modal.s, 'active')}>
+                  <button
+                    className="btn primary"
+                    disabled={busy}
+                    onClick={() => change(modal.s, 'active')}
+                  >
                     {t('Approve')}
                   </button>
                 </div>

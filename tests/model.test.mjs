@@ -1,10 +1,10 @@
+import { initialListings } from './fixtures.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { languages } from '../src/language.mjs'
 const languageList = Object.keys(languages)
 import {
   categories,
-  initialListings,
   checkStep,
   MAX,
   profit,
@@ -64,4 +64,26 @@ test('Homepage and category titles in all languages', () => {
       assert.ok(translate(k, l))
       if (l !== 'en') assert.notEqual(translate(k, l), k)
     }
+})
+
+test('Shop details require accurate dimensions, amounts, custom categories and a loan choice', () => {
+  const shop = {
+    ...salon,
+    category: '14',
+    otherCategory: 'Pet grooming',
+    annualRevenue: '960003',
+    stockValue: '0',
+    loan: 'None',
+    sqft: '425',
+  }
+  for (let i = 0; i < 4; i++) assert.deepEqual(checkStep(shop, i), {})
+  assert.equal(profit(shop), 20000)
+  assert.equal(roi(shop), 80)
+  assert.ok(checkStep({ ...shop, otherCategory: ' ' }, 0).otherCategory)
+  assert.ok(checkStep({ ...shop, sqft: '-20' }, 1).sqft)
+  for (const key of ['stockValue', 'loan', 'annualRevenue']) {
+    for (const value of ['', '-10', '1.2', '10000000000'])
+      assert.ok(checkStep({ ...shop, [key]: value }, 2)[key])
+  }
+  assert.ok(matches(shop, { ...emptyFilters, q: 'Pet grooming', category: '14', pin: '248001' }))
 })

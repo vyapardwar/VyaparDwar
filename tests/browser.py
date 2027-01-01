@@ -1,0 +1,326 @@
+"""End-to-end checks using the local Firebase Suite only. No emails leave the emulator."""
+from playwright.sync_api import sync_playwright, expect
+import os, subprocess, re, time, json, urllib.request, urllib.parse, pathlib
+site='http://127.0.0.1:4173/'
+auth='http://127.0.0.1:9099/emulator/v1/projects/demo-vyapardwar/'
+store='http://127.0.0.1:8080/v1/projects/demo-vyapardwar/databases/(default)/documents/'
+unique=str(time.time_ns())
+password='Private-test-'+unique
+def fetch(url, data=None, method='GET'):
+    req=urllib.request.Request(url,method=method,data=json.dumps(data).encode() if data else None,
+         headers={'Content-Type':'application/json','Authorization':'Bearer owner'})
+    return json.load(urllib.request.urlopen(req,timeout=10))
+def action(email,kind):
+    codes=fetch(auth+'oobCodes')['oobCodes']
+    code=[c for c in codes if c['email']==email and c['requestType']==kind][-1]
+    return site+'?'+urllib.parse.urlparse(code['oobLink']).query
+def fill(page, **values):
+    for key,value in values.items():page.fill(f'[name="{key}"]',value)
+def click(page,text):
+    page.locator('main').get_by_text(text,exact=True).filter(visible=True).last.click()
+def header(page,text):
+    expect(page.locator("main h1")).to_have_text(text,timeout=12000)
+def submit(page):
+    page.locator('main form .btn.primary').first.click()
+def open_page(mobile=False):
+    page=browser.new_context(viewport={'width':390 if mobile else 1366,'height':844}).new_page()
+    page.set_default_timeout(7000)
+    page.on('pageerror',lambda e:errors.append(str(e)))
+    page.on('console',lambda e:print('Browser error',e.text[:230]) if e.type=='error' and 'Failed to load' not in e.text else None)
+    return page
+def signup(role,admin=False):
+    page=open_page(role=='buyer')
+    email=role+('admin' if admin else '')+unique+'@example.com'
+    page.goto(site+'#register/'+role)
+    header(page,'Create an account')
+    fill(page,name='Test '+role,email=email,phone='9876543210',password=password,repeat='wrong repeat')
+    page.check('[name=terms]')
+    submit(page)
+    expect(page.locator('[role=alert]')).to_contain_text('don’t match')
+    fill(page,repeat=password)
+    submit(page)
+    header(page,'Check your email')
+    account=next(u for u in fetch('http://127.0.0.1:9099/identitytoolkit.googleapis.com/v1/projects/demo-vyapardwar/accounts:batchGet?maxResults=1000')['users'] if u['email']==email)
+    uid=account['localId']
+    profile=fetch(store+'users/'+uid)['fields']
+    assert profile['role']['stringValue']==role and profile['phone']['stringValue']=='+919876543210'
+    assert 'password' not in profile and 'repeat' not in profile
+    if admin: fetch(store+'admins/'+uid,{'fields':{'reviewer':{'booleanValue':True}}},'PATCH')
+    click(page,'I’ve verified my email')
+    expect(page.locator('main [role=alert]')).to_contain_text('Open the link')
+    verify=page.context.new_page()
+    verify.goto(action(email,'VERIFY_EMAIL'))
+    click(verify,'Verify my email')
+    header(verify,'Email verified')
+    verify.close()
+    click(page,'I’ve verified my email')
+    header(page,'Profile' if role=='buyer' else 'My listings')
+    page.reload()
+    header(page,'Profile' if role=='buyer' else 'My listings')
+    assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
+    print('PASS registration, stored profile, verification and session persistence',role)
+    return page,email
+def login(page,email,pw,role='buyer'):
+    page.goto(site+'#login/'+role)
+    header(page,'Log in')
+    fill(page,email=email,password=pw)
+    submit(page)
+def snap(page,name):
+    if os.environ.get("VD_SHOTS"):
+        page.screenshot(path=os.environ['VD_SHOTS']+'/'+name+'.png')
+    assert page.evaluate("document.documentElement.scrollWidth<=innerWidth"), name
+def wait_video(page):
+    player=page.locator('main video')
+    player.wait_for(timeout=21000)
+    for _ in range(100):
+        if player.evaluate('v=>v.readyState')>=2: return
+        page.wait_for_timeout(100)
+    raise AssertionError('No playable video')
+def video():
+    # Generate a short test pattern locally. No customer recording enters these checks.
+    return subprocess.check_output(['ffmpeg','-loglevel','error','-f','lavfi','-i','testsrc2=size=216x384:rate=15','-t','2','-c:v','libvpx','-b:v','180k','-threads','2','-f','webm','pipe:1'])
+def tests():
+    guest=open_page(True)
+    guest.goto(site)
+    guest.locator('.featured-grid').wait_for()
+    snap(guest,'home')
+    guest.locator('.pager button').nth(1).click()
+    expect(guest.locator('h1')).to_contain_text('sell')
+    guest.locator('.mobile-bottom a[href="#sell"]').click()
+    header(guest,'What are you selling?')
+    guest.locator('.shop-grid button').last.click()
+    header(guest,'Other businesses')
+    click(guest,'Log in')
+    guest.wait_for_url('**/#login/seller/14')
+    guest.close()
+
+    buyer,email=signup('buyer')
+    fill(buyer,name='Changed Buyer')
+    click(buyer,'Save profile')
+    expect(buyer.locator('.toast')).to_contain_text('updated')
+    buyer.reload()
+    expect(buyer.locator('[name=name]')).to_have_value('Changed Buyer')
+    buyer.goto(site+'#admin')
+    header(buyer,'Access restricted')
+    buyer.goto(site+'#profile')
+    click(buyer,'Log out')
+    buyer.wait_for_url('**/#home')
+    login(buyer,email,password,'seller')
+    expect(buyer.locator('main [role=alert]')).to_contain_text('registered as a buyer')
+    click(buyer,'Forgot password?')
+    header(buyer,'Reset password')
+    unknown='missing'+unique+'@example.com'
+    fill(buyer,email=unknown)
+    submit(buyer)
+    header(buyer,'Check your inbox')
+    assert not any(c['email']==unknown for c in fetch(auth+'oobCodes')['oobCodes'])
+    click(buyer,'Try another email')
+    fill(buyer,email=email)
+    submit(buyer)
+    header(buyer,'Check your inbox')
+    reset=action(email,'PASSWORD_RESET')
+    buyer.goto(reset)
+    header(buyer,'Choose a new password')
+    newpw=password+'-updated'
+    fill(buyer,password=newpw,repeat=newpw)
+    submit(buyer)
+    header(buyer,'Password updated')
+    buyer.goto(reset)
+    expect(buyer.locator('main [role=alert]')).to_contain_text('expired')
+    login(buyer,email,password)
+    expect(buyer.locator('main [role=alert]')).to_contain_text('Check your email')
+    login(buyer,email,newpw)
+    header(buyer,'Profile')
+    print('PASS unknown email protection')
+    print('PASS updated profile, role check, admin restriction, single-use reset, old and new passwords')
+    seller,_=signup('seller')
+    draft_requests=[]
+    if os.environ.get('VD_MEDIA'):
+        seller.on('response',lambda res: draft_requests.append(res) if res.url.endswith('/v1/drafts') and res.request.method=='POST' else None)
+    click(seller,'Add listing')
+    header(seller,'What are you selling?')
+    seller.set_viewport_size({'width':390,'height':844})
+    snap(seller,'picker')
+    seller.get_by_role('button',name='Other businesses').click()
+    seller.fill('[name=otherCategory]','Hair studio')
+    click(seller,'Change category')
+    seller.get_by_role('button',name='Salon & beauty').click()
+    snap(seller,'uploads')
+    title='Salon '+unique
+    seller.fill('[name=title]',title)
+    seller.select_option('[name=years]','4')
+    seller.locator('main textarea').fill('A small salon with four chairs.')
+    seller.locator('input[aria-label="Shop photos"]').set_input_files(['assets/shop-1.webp','assets/shop-2.webp'])
+    seller.locator('button[aria-label="Remove photo 2"]').wait_for()
+    if os.environ.get('VD_MEDIA'):
+        assert len(draft_requests)==1 and draft_requests[0].status==201
+        draft_id=draft_requests[0].json()['listingId']
+        assert fetch(store+'listings/'+draft_id)['fields']['status']['stringValue']=='draft'
+        print('PASS seller form starts a private draft through the authenticated API')
+    upload=seller.locator('input[aria-label="Shop video"]')
+    upload.set_input_files({'name':'bad.mp4','mimeType':'video/mp4','buffer':b'not a movie'})
+    expect(seller.locator('[role=alert]')).to_contain_text('video')
+    # Use a real browser-decodable file exceeding the storage cap.
+    large=subprocess.check_output(['ffmpeg','-loglevel','error','-f','lavfi','-i','testsrc2=size=540x960:rate=25','-t','4','-c:v','libvpx','-b:v','3800k','-deadline','realtime','-threads','2','-f','webm','pipe:1'])
+    assert len(large)>900000
+    upload.set_input_files({'name':'large.webm','mimeType':'video/webm','buffer':large})
+    wait_video(seller)
+    click(seller,'Remove video')
+    upload.set_input_files({'name':'test.webm','mimeType':'video/webm','buffer':video()})
+    wait_video(seller)
+    print('PASS clip storage, corrupt file and replacement')
+    click(seller,'Save draft')
+    header(seller,'My listings')
+    click(seller,'Edit')
+    expect(seller.locator('[name=title]')).to_have_value(title)
+    wait_video(seller)
+    click(seller,'Continue')
+    seller.locator('main select').first.select_option(label='Uttarakhand')
+    for i,value in enumerate(['Dehradun','Rajpur','248001','Clock tower']):
+        seller.locator('main input').nth(i).fill(value)
+    seller.locator('input[aria-label="Seller photo"]').set_input_files('assets/handover.webp')
+    seller.locator('.portrait').wait_for()
+    seller.select_option('[name=sqft]','custom')
+    seller.locator('main input[aria-label*="exact value"]').fill('415')
+    seller.locator('main input').last.fill('Private address')
+    click(seller,'Continue')
+    for k,value in [('price','300000'),('rent','10000'),('annualRevenue','600000'),('expenses','15000'),('stockValue','25000')]:
+        seller.select_option(f'[name={k}]',value)
+    click(seller,'Yes')
+    seller.select_option('[name=loan]','50000')
+    snap(seller,'figures')
+    click(seller,'Continue')
+    expect(seller.locator('main textarea')).to_have_value('Stock')
+    click(seller,'Furniture')
+    seller.select_option('[name=reason]',label='Moving to another city')
+    click(seller,'Continue')
+    click(seller,'Submit for review')
+    header(seller,'My listings')
+    expect(seller.locator('.status')).to_have_text('In review')
+    buyer.goto(site+'#browse')
+    expect(buyer.locator('.results')).not_to_contain_text(title)
+    reviewer,_=signup('buyer',True)
+    click(reviewer,'Review queue')
+    header(reviewer,'Review queue')
+    row=reviewer.locator('.desk-row').filter(has_text=title)
+    row.get_by_text('Review',exact=True).click()
+    expect(reviewer.locator('dialog')).to_contain_text('Private address')
+    reviewer.locator('dialog').get_by_text('Approve',exact=True).click()
+    expect(row).to_have_count(0)
+    print('PASS seller photo, draft, edit, submit and manual approval')
+    buyer.goto(site+'#home')
+    expect(buyer.locator('.latest')).to_contain_text(title)
+    buyer.locator('.shop-grid button').nth(1).click()
+    expect(buyer.locator('.results')).to_contain_text(title)
+    click(buyer,'Filters')
+    buyer.locator('dialog input[placeholder="411001"]').fill('248001')
+    buyer.locator('dialog input[placeholder="Koregaon Park"]').fill('Rajpur')
+    price=buyer.locator('dialog select').nth(1)
+    expect(price.locator('option:checked')).to_have_text('All prices')
+    expect(buyer.locator('dialog').get_by_text(re.compile(r'^(Min|Max) \(₹\)$'))).to_have_count(0)
+    price.select_option('2')
+    buyer.locator('dialog').get_by_text('Apply filters').click()
+    band=buyer.locator('.results .chips button').filter(has_text='₹')
+    expect(band).to_have_text('₹1,00,000 – ₹3,00,000')
+    band.click()
+    expect(band).to_have_count(0)
+    expect(buyer.locator('.results .chips')).to_contain_text('Rajpur')
+    click(buyer,title)
+    expect(buyer.locator('.figures')).to_contain_text('415 sq ft')
+    expect(buyer.locator('.figures')).to_contain_text('₹6,00,000')
+    expect(buyer.locator('.figures')).to_contain_text('₹50,000 outstanding')
+    wait_video(buyer)
+    if os.environ.get("VD_MEDIA"):
+        player=buyer.locator('main video')
+        assert '/ready/' in player.get_attribute('src') and '.mp4?' in player.get_attribute('src')
+        assert '.jpg?' in player.get_attribute('poster')
+        print('PASS approved video and generated poster in the mobile gallery')
+    snap(buyer,'detail')
+    buyer.locator('.photo-stack').click()
+    buyer.locator('button[aria-label="Next photo"]').click()
+    expect(buyer.locator('dialog h2')).to_contain_text('2 / 2')
+    snap(buyer,'gallery')
+    buyer.keyboard.press('Escape')
+    expect(buyer.locator('main .portrait')).to_have_count(0)
+    expect(buyer.locator('main')).not_to_contain_text('Private address')
+    click(buyer,'Show seller details')
+    expect(buyer.locator('main')).to_contain_text('Private address')
+    expect(buyer.locator('main .portrait')).to_have_count(1)
+    assert buyer.locator('a[href^="tel:"]').get_attribute('href')=='tel:+919876543210'
+    buyer.locator('main .save').click()
+    expect(buyer.locator('.toast')).to_contain_text('Saved')
+    buyer.goto(site+'#saved')
+    expect(buyer.locator('main')).to_contain_text(title)
+    # A removed business should not prevent an active bookmark from loading.
+    accounts=fetch('http://127.0.0.1:9099/identitytoolkit.googleapis.com/v1/projects/demo-vyapardwar/accounts:batchGet?maxResults=1000')
+    buyer_uid=next(u['localId'] for u in accounts['users'] if u['email']==email)
+    fetch(store+'users/'+buyer_uid+'/saved/verifyEmptyBookmark1',{'fields':{'createdAt':{'timestampValue':'2026-01-01T00:00:00Z'}}},'PATCH')
+    buyer.reload()
+    expect(buyer.locator('main')).to_contain_text(title)
+    expect(buyer.locator('main')).to_contain_text('Unavailable listing')
+    click(buyer,'Remove from saved')
+    expect(buyer.locator('main')).not_to_contain_text('Unavailable listing')
+    expect(buyer.locator('main')).to_contain_text(title)
+    print('PASS deleted and live bookmarks coexist, unavailable bookmark removed')
+    seller.reload()
+    click(seller,'Pause')
+    expect(seller.locator('.status')).to_have_text('Paused')
+    buyer.reload()
+    expect(buyer.locator('main')).to_contain_text('Unavailable listing')
+    expect(buyer.locator('main')).not_to_contain_text(title)
+    click(seller,'Resume')
+    expect(seller.locator('.status')).to_have_text('Listed')
+    click(seller,'Mark as sold')
+    seller.locator('dialog .btn.primary').click()
+    expect(seller.locator('.status')).to_have_text('Sold')
+    click(seller,'Delete')
+    seller.locator('dialog .btn.primary').click()
+    expect(seller.locator('.desk-row')).to_have_count(0)
+    print('PASS buyer contact, video, gallery, filters, saved businesses, pause, resume, sale and delete')
+    buyer.goto(site+'#broker-card')
+    header(buyer,'List as a broker')
+    broker_name='Broker '+unique
+    fill(buyer,name=broker_name,city='Dehradun',area='Rajpur Road',pin='248001')
+    buyer.check('main [type=checkbox]')
+    click(buyer,'Submit for review')
+    header(buyer,'Brokers')
+    expect(buyer.locator('main')).not_to_contain_text(broker_name)
+    reviewer.goto(site+'#broker-review')
+    click(reviewer,'Approve broker')
+    click(reviewer,'Feature on homepage')
+    expect(reviewer.locator('main')).to_contain_text('Remove feature')
+    buyer.goto(site+'#home')
+    expect(buyer.locator('.directory')).to_contain_text(broker_name)
+    buyer.goto(site+'#brokers')
+    buyer.fill('[aria-label="Search brokers"]','248001')
+    expect(buyer.locator('main')).to_contain_text(broker_name)
+    buyer.fill('[aria-label="Search brokers"]','Delhi')
+    expect(buyer.locator('main')).not_to_contain_text(broker_name)
+    buyer.goto(site+'#broker-card')
+    click(buyer,'Remove broker profile')
+    buyer.locator('dialog button.btn').click()
+    header(buyer,'Brokers')
+    buyer.goto(site+'#contact')
+    buyer.fill('[name=message]','Question for the team')
+    click(buyer,'Send message')
+    expect(buyer.locator('main')).to_contain_text('inbox')
+    reviewer.goto(site+'#inbox')
+    expect(reviewer.locator('main')).to_contain_text('Question for the team')
+    click(reviewer,'Mark resolved')
+    expect(reviewer.locator('main')).to_contain_text('No open requests')
+    print('PASS broker consent, approval, feature, area filtering, and support inbox')
+if __name__ == '__main__':
+    with sync_playwright() as pw:
+        errors=[]
+        browser=pw.chromium.launch(executable_path=os.environ.get('CHROMIUM_PATH') or None)
+        try:
+            tests()
+            assert not errors,errors
+        except Exception:
+            for ctx in browser.contexts:
+                for page in ctx.pages:
+                    print(page.url.split('?')[0],page.locator('body').inner_text()[-600:])
+            print(errors)
+            raise
+        finally:
+            browser.close()

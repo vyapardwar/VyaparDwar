@@ -1,10 +1,10 @@
 import { createContext, useContext, useRef, useEffect } from 'react'
-import { ArrowLeft, Heart, MapPin, X, Info } from 'lucide-react'
+import { ArrowLeft, Heart, MapPin, Video, X, Info } from 'lucide-react'
 import { money, profit } from './model.mjs'
 export const Context = createContext(null)
 export const useApp = () => useContext(Context)
-export const asset = (name) => window.vyaparMedia?.[name] || 'assets/' + name
-export const photo = (n) => asset('shop-' + n + '.webp')
+export const asset = (name) => 'assets/' + name
+export const photo = (n) => n
 export function Logo() {
   return (
     <a className="brand" href="#home" aria-label="VyaparDwar">
@@ -79,6 +79,11 @@ export function Card({ s }) {
     <article className="listing">
       <div className="cover">
         <img alt="" width="680" height="450" loading="lazy" src={photo(s.photos[0])} />
+        {s.hasReel && !s.mediaManaged && (
+          <span className="has-reel">
+            <Video size={15} /> {t('Video')}
+          </span>
+        )}
         <Save id={s.id} />
       </div>
       <div className="card-inner">

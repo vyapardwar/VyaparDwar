@@ -1,0 +1,46 @@
+VyaparDwar  |  Step 4  |  Automatic video processing on your Mac
+
+Start Docker Desktop. Use Node 22.12 or newer, Java 21, FFmpeg 7 or
+newer and FFprobe. Extract the ZIP into a new folder. Open Terminal in
+the folder that contains package.json. Keep several GB free on disk.
+
+This is a local test. Keep your own copy of anything important. After
+verification, the worker deletes the uploaded original from local storage.
+The recording on your phone or computer is untouched.
+
+First time, with any old local servers stopped
+
+   npm ci
+   npm run media:init
+   npm run media:check -- --settings
+   npm run media:up
+   npm run test:storage
+   npm run test:media
+
+Terminal 1
+
+   npm run emulators:media
+
+Wait until the emulators are ready. Open Terminal 2 in the same folder.
+
+   npm run start:media
+
+The video worker starts automatically. Leave both terminals open.
+Visit http://127.0.0.1:4173 and register a test seller. The verification
+link appears in Terminal 1. Pick a shop type and upload a short video.
+
+When you see “Video processing…” the upload is saved. Add photos and
+save the draft. Open My listings and choose Edit. Wait for “Video ready”.
+Check the thumbnail and play the video. If processing fails three times,
+use Retry processing. The original remains private until success.
+
+Stop Terminal 2 first with Control+C and wait for it to exit. Stop
+Terminal 1 the same way and wait for Export complete. Run npm run
+media:down. Next time, run npm run media:up and the two terminal commands.
+
+Leave STORAGE_PROVIDER set to minio. Keep server/.env, the Docker volume
+and .media-data private. Skip npm start and deployment commands. This
+test needs no R2 account or real Firebase credentials.
+
+Read MEDIA-SETUP.md for the code map, recovery tests, use with existing
+Step 3 data and the checks to repeat before switching to R2.

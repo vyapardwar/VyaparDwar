@@ -1,0 +1,18 @@
+name: vyapardwar-media-local
+services:
+  minio:
+    build: ./server/minio
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ACCESS_KEY:?Run npm run media:init}
+      MINIO_ROOT_PASSWORD: ${MINIO_SECRET_KEY:?Run npm run media:init}
+      MINIO_API_CORS_ALLOW_ORIGIN: ${APP_ORIGINS:?Missing local website origins}
+      MINIO_BROWSER: "off"
+      MINIO_UPDATE: "off"
+    ports:
+      - "127.0.0.1:${MINIO_PORT:?Missing local storage port}:9000"
+    volumes:
+      - test-media:/data
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+volumes:
+  test-media:

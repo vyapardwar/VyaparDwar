@@ -2,6 +2,30 @@ import fs from 'node:fs'
 import { build, transform } from 'esbuild'
 import { compile } from 'tailwindcss'
 
+const local = process.argv.includes('--emulators')
+const media = process.argv.includes('--media')
+const apiPort = Number(process.env.MEDIA_API_PORT)
+if (media && (!local || !Number.isInteger(apiPort) || apiPort < 1024 || apiPort > 65535))
+  throw Error('The media API requires the emulator build and a valid local port.')
+const mediaOrigin = media ? 'http://127.0.0.1:' + apiPort : ''
+const storageOrigin = media
+  ? (await import('./server/media-config.mjs')).storageConfig(process.env).endpoint
+  : ''
+const out = local ? '.local-site' : 'dist'
+fs.rmSync(out, { recursive: true, force: true })
+fs.cpSync('assets', out + '/assets', { recursive: true })
+let config = null
+if (!local) {
+  const clientFile = fs.existsSync('firebase.web.json')
+    ? 'firebase.web.json'
+    : 'firebase.client.json'
+  const { apiKey, authDomain, projectId, appId } = JSON.parse(
+    process.env.FIREBASE_WEB_CONFIG || fs.readFileSync(clientFile, 'utf8'),
+  )
+  if (!apiKey || !projectId || !appId || !authDomain)
+    throw Error('Provide the Firebase web app configuration.')
+  config = { apiKey, authDomain, projectId, appId }
+}
 const read = (name) => fs.readFileSync(name, 'utf8')
 const tailwind = await compile(
   read('node_modules/tailwindcss/theme.css') + '\n@tailwind utilities;',
@@ -14,15 +38,15 @@ const style = await transform(tailwind.build(tokens) + '\n' + read('src/style.cs
   loader: 'css',
   minify: true,
 })
-fs.writeFileSync('assets/site.css', style.code)
+fs.writeFileSync(out + '/assets/site.css', style.code)
 fs.copyFileSync(
   'node_modules/@fontsource-variable/dm-sans/files/dm-sans-latin-wght-normal.woff2',
-  'assets/dm.woff2',
+  out + '/assets/dm.woff2',
 )
-fs.copyFileSync('node_modules/@fontsource-variable/dm-sans/LICENSE', 'assets/OFL.txt')
+fs.copyFileSync('node_modules/@fontsource-variable/dm-sans/LICENSE', out + '/assets/OFL.txt')
 const libraries = ['react', 'react-dom', 'scheduler', 'lucide-react', 'tailwindcss']
 fs.writeFileSync(
-  'assets/notices.txt',
+  out + '/assets/notices.txt',
   libraries.map((n) => n + '\n' + read('node_modules/' + n + '/LICENSE')).join('\n\n'),
 )
 await build({
@@ -32,45 +56,30 @@ await build({
   jsx: 'automatic',
   format: 'iife',
   target: 'es2020',
-  outfile: 'assets/site.js',
-  define: { 'process.env.NODE_ENV': '"production"' },
+  outfile: out + '/assets/site.js',
+  define: {
+    __LOCAL_TEST__: JSON.stringify(local),
+    __MEDIA_API__: JSON.stringify(mediaOrigin),
+    __WEB_CONFIG__: JSON.stringify(config),
+    'process.env.NODE_ENV': '"production"',
+  },
 })
-console.log('Open index.html in your browser.')
 
-// Optional single-file version. Includes all media and requires no server.
-if (process.argv.includes('--portable')) {
-  const uri = (file, mime) =>
-    'data:' + mime + ';base64,' + fs.readFileSync('assets/' + file).toString('base64')
-  const media = Object.fromEntries(
-    fs
-      .readdirSync('assets')
-      .filter((n) => n.endsWith('.webp') || n.endsWith('.svg'))
-      .map((n) => [n, uri(n, n.endsWith('.svg') ? 'image/svg+xml' : 'image/webp')]),
-  )
-  const css = read('assets/site.css').replace(
-    'url(dm.woff2)',
-    'url(' + uri('dm.woff2', 'font/woff2') + ')',
-  )
-  const js = (
-    'window.vyaparMedia=' +
-    JSON.stringify(media) +
-    ';\n' +
-    read('assets/site.js')
-  ).replace(/<\/script/gi, '<\\/script')
-  const { createHash } = await import('node:crypto')
-  const hash = createHash('sha256').update(js).digest('base64')
-  const html = read('index.html')
-    .replace("script-src 'self' file:", "script-src 'sha256-" + hash + "'")
-    .replace('href="assets/store.svg"', () => 'href="' + media['store.svg'] + '"')
-    .replace('<link href="assets/site.css" rel="stylesheet">', () => '<style>' + css + '</style>')
-    .replace('<script defer src="assets/site.js"></script>', '')
-    .replace('</body>', () => '<script>' + js + '</script></body>')
-    .replace(
-      '</html>',
-      () =>
-        '<!--\n' +
-        (read('assets/notices.txt') + '\n' + read('assets/OFL.txt')).replaceAll('--', '- -') +
-        '\n-->\n</html>',
-    )
-  fs.writeFileSync('VyaparDwar-Preview.html', html)
-}
+const html = read('index.html')
+fs.writeFileSync(
+  out + '/index.html',
+  local
+    ? html
+        .replace(
+          "img-src 'self'",
+          "img-src 'self'" + (media ? ' ' + mediaOrigin + ' ' + storageOrigin : ''),
+        )
+        .replace("media-src 'self'", "media-src 'self'" + (media ? ' ' + storageOrigin : ''))
+        .replace(
+          "connect-src 'self'",
+          "connect-src 'self' http://127.0.0.1:9099 http://127.0.0.1:8080" +
+            (media ? ' ' + mediaOrigin + ' ' + storageOrigin : ''),
+        )
+    : html,
+)
+console.log('Built ' + out + (local ? ' for local tests only.' : ' for hosting.'))

@@ -1,0 +1,211 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function self(uid) {
+      return request.auth != null && request.auth.uid == uid;
+    }
+    function verified() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+    function member(role) {
+      return verified() && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == role;
+    }
+    function admin() {
+      return verified() && exists(/databases/$(database)/documents/admins/$(request.auth.uid));
+    }
+    function text(s, max) {
+      return s is string && s.size() <= max;
+    }
+    function present(s) {
+      return s is string && s.matches('(?s).*\\S.*');
+    }
+    function mobile(n) {
+      return n is string && n.matches('[+]91[6-9][0-9]{9}');
+    }
+    function profile(p) {
+      return p.keys().hasOnly(['name','phone','email','role','acceptedAt','policyVersion','createdAt'])
+        && text(p.name,80) && present(p.name) && mobile(p.phone)
+        && p.email == request.auth.token.email
+        && p.role in ['buyer','seller']
+        && p.policyVersion == 1;
+    }
+    // Private upload reservations. Only the media server uses this collection.
+    match /mediaSessions/{id} {
+      allow read, write: if false;
+    }
+    match /admins/{uid} {
+      // Only the project owner can grant access through the console.
+      allow get: if self(uid) && verified();
+    }
+    match /users/{uid} {
+      allow get: if self(uid);
+      allow create: if self(uid) && profile(request.resource.data)
+        && request.resource.data.acceptedAt == request.time
+        && request.resource.data.createdAt == request.time;
+      allow update: if self(uid) && verified() && profile(request.resource.data)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name','phone']);
+      match /saved/{id} {
+        allow read, delete: if self(uid) && verified();
+        allow create: if self(uid) && verified()
+          && request.resource.data.keys().hasOnly(['createdAt'])
+          && request.resource.data.createdAt == request.time
+          && listing(id).status == 'active';
+      }
+    }
+
+    function listing(id) {
+      return get(/databases/$(database)/documents/listings/$(id)).data;
+    }
+    function photo(value, max) {
+      return text(value, max) && value.matches('data:image/jpeg;base64,/9j/[a-zA-Z0-9+/=]+');
+    }
+    function validFields(d) {
+      return d.keys().hasOnly(['title','category','description','years','area','city','state','pin',
+        'landmark','price','sales','rent','expenses','loan','reason','included','support',
+        'owner','status','editedAt','updatedAt','cover','otherCategory','annualRevenue','sqft','stockValue','hasReel','mediaManaged','mediaVersion'])
+        && text(d.get('otherCategory',''),55) && text(d.get('annualRevenue',''),10)
+        && text(d.get('sqft',''),7) && text(d.get('stockValue',''),10)
+        && d.get('hasReel',false) is bool
+        && text(d.title,85) && text(d.category,2) && text(d.description,650)
+        && text(d.years,3) && text(d.area,70) && text(d.city,70) && text(d.state,70)
+        && text(d.pin,6) && text(d.landmark,70) && text(d.loan,140)
+        && text(d.reason,240) && text(d.included,500) && text(d.support,30)
+        && text(d.price,13) && text(d.sales,13) && text(d.rent,13) && text(d.expenses,13)
+        && (d.get('mediaManaged',false) || d.cover == '' || photo(d.cover,32000));
+    }
+    function complete(d) {
+      return present(d.title) && d.category.matches('([1-9]|1[0-4])')
+        && (!('hasReel' in d) || (
+          (d.category != '14' || present(d.otherCategory)) &&
+          d.sqft.matches('[1-9][0-9]{0,6}') && d.annualRevenue.matches('[0-9]{1,10}')
+          && d.stockValue.matches('[0-9]{1,10}') && (d.loan == 'None' || d.loan.matches('[1-9][0-9]{0,9}'))))
+        && d.years.matches('[0-9]{1,3}') && d.cover != ''
+        && present(d.area) && present(d.city) && present(d.state)
+        && d.pin.matches('[1-9][0-9]{5}')
+        && d.price.matches('[0-9]{1,10}') && int(d.price) > 0 && int(d.price) <= 3500000
+        && d.sales.matches('[0-9]{1,10}') && d.rent.matches('[0-9]{1,10}')
+        && d.expenses.matches('[0-9]{1,10}') && present(d.loan)
+        && present(d.reason) && present(d.included) && present(d.support);
+    }
+    function submitted(id,d) {
+      return d.status in ['draft','pending'] && d.editedAt == request.time
+        && d.updatedAt == request.time && validFields(d)
+        && (d.status == 'draft' || complete(d))
+        && (d.get('mediaManaged',false)
+          ? (resource != null && resource.data.get('mediaManaged',false) == true
+            && !d.diff(resource.data).affectedKeys().hasAny(['cover','hasReel','mediaVersion','mediaManaged']))
+          : (!d.keys().hasAny(['mediaManaged','mediaVersion'])
+          && (d.get('hasReel',false)
+          ? getAfter(/databases/$(database)/documents/reels/$(id)).data.editedAt == request.time
+          : !existsAfter(/databases/$(database)/documents/reels/$(id)))
+        && getAfter(/databases/$(database)/documents/albums/$(id)).data.editedAt == request.time))
+        && getAfter(/databases/$(database)/documents/contacts/$(id)).data.editedAt == request.time;
+    }
+    function statusOnly() {
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly(['updatedAt','status'])
+        && request.resource.data.updatedAt == request.time;
+    }
+    function transition(old,next) {
+      return statusOnly() && (
+        (self(resource.data.owner) && member('seller') && (
+          (old == 'active' && next in ['paused','sold']) ||
+          (old == 'paused' && next in ['active','sold']))) ||
+        (admin() && !self(resource.data.owner) && (
+          (old == 'pending' && next in ['active','returned']) ||
+          (old in ['pending','active','paused'] && next == 'removed')))
+      );
+    }
+    match /listings/{id} {
+      allow read: if resource.data.status == 'active' || self(resource.data.owner)
+        || (admin() && resource.data.status != 'draft');
+      allow create: if self(request.resource.data.owner) && member('seller')
+        && submitted(id,request.resource.data);
+      allow update: if request.resource.data.owner == resource.data.owner &&
+        (transition(resource.data.status,request.resource.data.status)
+          || (self(resource.data.owner) && member('seller')
+            && !(resource.data.status in ['removed','sold'])
+            && request.resource.data.get('mediaManaged',false) == resource.data.get('mediaManaged',false)
+            && submitted(id, request.resource.data)));
+      allow delete: if self(resource.data.owner) && member('seller') && !resource.data.get('mediaManaged',false)
+        && !existsAfter(/databases/$(database)/documents/reels/$(id))
+        && !existsAfter(/databases/$(database)/documents/albums/$(id))
+        && !existsAfter(/databases/$(database)/documents/contacts/$(id));
+    }
+    function privateAccess(d) {
+      return self(d.owner) || (admin() && d.status != 'draft');
+    }
+    function editing(d) {
+      return self(d.owner) && member('seller') && d.editedAt == request.time
+        && d.status in ['draft','pending'] && request.resource.data.editedAt == request.time;
+    }
+    function deleting(id) {
+      return self(listing(id).owner) && !existsAfter(/databases/$(database)/documents/listings/$(id));
+    }
+    function validAlbum(d, album) {
+      return !d.get('mediaManaged',false) && editing(d) && album.keys().hasOnly(['photos','editedAt'])
+        && album.photos is list && album.photos.size() <= 3
+        && (album.photos.size() > 0 || d.status == 'draft')
+        && (album.photos.size() < 1 || photo(album.photos[0],190000))
+        && (album.photos.size() < 2 || photo(album.photos[1],190000))
+        && (album.photos.size() < 3 || photo(album.photos[2],190000));
+    }
+    match /albums/{id} {
+      allow get: if listing(id).status == 'active' || privateAccess(listing(id));
+      allow create,update: if validAlbum(getAfter(/databases/$(database)/documents/listings/$(id)).data,request.resource.data);
+      allow delete: if deleting(id);
+    }
+    function validContact(d, c) {
+      return editing(d) && c.keys().hasOnly(['name','phone','address','editedAt','portrait'])
+        && (c.get('portrait','') == '' || photo(c.portrait,32000))
+        && text(c.name,80) && text(c.phone,24) && text(c.address,250)
+        && (d.status == 'draft' || (present(c.name) && mobile(c.phone) && present(c.address)));
+    }
+    function validReel(d, clip) {
+      return !d.get('mediaManaged',false) && editing(d) && d.hasReel && clip.keys().hasOnly(['data','mime','editedAt'])
+        && clip.mime in ['video/mp4','video/webm'] && clip.data is bytes
+        && clip.data.size() > 0 && clip.data.size() <= 900000;
+    }
+    function removingReel(d) {
+      return self(d.owner) && member('seller') && d.editedAt == request.time
+        && d.status in ['draft','pending'] && !d.hasReel;
+    }
+    match /reels/{id} {
+      allow get: if listing(id).status == 'active' || privateAccess(listing(id));
+      allow create,update: if validReel(getAfter(/databases/$(database)/documents/listings/$(id)).data,request.resource.data);
+      allow delete: if deleting(id) || removingReel(getAfter(/databases/$(database)/documents/listings/$(id)).data);
+    }
+    function application(uid, b) {
+      return verified() && self(uid) && b.status == 'pending' && b.featured == false
+        && b.keys().hasOnly(['name','phone','city','area','pin','status','featured','updatedAt'])
+        && text(b.name,80) && present(b.name) && mobile(b.phone)
+        && text(b.area,70) && present(b.area) && text(b.city,70) && present(b.city)
+        && b.pin.matches('[1-9][0-9]{5}') && b.updatedAt == request.time;
+    }
+    match /brokers/{uid} {
+      allow get: if self(uid) || admin() || resource.data.status == 'active';
+      allow list: if admin() || resource.data.status == 'active';
+      allow create: if application(uid,request.resource.data);
+      allow update: if application(uid,request.resource.data) || (
+        admin() && !self(uid)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','featured','updatedAt'])
+        && request.resource.data.updatedAt == request.time
+        && request.resource.data.status in ['active','returned']
+        && request.resource.data.featured is bool
+        && (!request.resource.data.featured || request.resource.data.status == 'active'));
+      allow delete: if self(uid) && verified();
+    }
+    match /support/{uid} {
+      allow read, delete: if admin();
+      allow create,update: if verified() && self(uid)
+        && request.resource.data.keys().hasOnly(['email','message','updatedAt'])
+        && request.resource.data.email == request.auth.token.email
+        && text(request.resource.data.message,1200) && present(request.resource.data.message)
+        && request.resource.data.updatedAt == request.time;
+    }
+    match /contacts/{id} {
+      allow get: if privateAccess(listing(id)) || (listing(id).status == 'active' && member('buyer'));
+      allow create,update: if validContact(getAfter(/databases/$(database)/documents/listings/$(id)).data,request.resource.data);
+      allow delete: if deleting(id);
+    }
+  }
+}

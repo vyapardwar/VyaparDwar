@@ -1,0 +1,60 @@
+{
+  "indexes": [
+    {
+      "collectionGroup": "listings",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "status",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "updatedAt",
+          "order": "DESCENDING"
+        }
+      ]
+    }
+  ],
+  "fieldOverrides": [
+    {
+      "collectionGroup": "listings",
+      "fieldPath": "cover",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "albums",
+      "fieldPath": "photos",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "contacts",
+      "fieldPath": "phone",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "contacts",
+      "fieldPath": "address",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "users",
+      "fieldPath": "phone",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "reels",
+      "fieldPath": "data",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "contacts",
+      "fieldPath": "portrait",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "support",
+      "fieldPath": "message",
+      "indexes": []
+    }
+  ]
+}

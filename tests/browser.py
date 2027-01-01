@@ -108,6 +108,7 @@ def tests():
     login(buyer,email,password,'seller')
     expect(buyer.locator('main [role=alert]')).to_contain_text('registered as a buyer')
     click(buyer,'Forgot password?')
+    header(buyer,'Reset password')
     unknown='missing'+unique+'@example.com'
     fill(buyer,email=unknown)
     submit(buyer)
@@ -133,6 +134,9 @@ def tests():
     print('PASS unknown email protection')
     print('PASS updated profile, role check, admin restriction, single-use reset, old and new passwords')
     seller,_=signup('seller')
+    draft_requests=[]
+    if os.environ.get('VD_MEDIA'):
+        seller.on('response',lambda res: draft_requests.append(res) if res.url.endswith('/v1/drafts') and res.request.method=='POST' else None)
     click(seller,'Add listing')
     header(seller,'What are you selling?')
     seller.set_viewport_size({'width':390,'height':844})
@@ -148,6 +152,11 @@ def tests():
     seller.locator('main textarea').fill('A small salon with four chairs.')
     seller.locator('input[aria-label="Shop photos"]').set_input_files(['assets/shop-1.webp','assets/shop-2.webp'])
     seller.locator('button[aria-label="Remove photo 2"]').wait_for()
+    if os.environ.get('VD_MEDIA'):
+        assert len(draft_requests)==1 and draft_requests[0].status==201
+        draft_id=draft_requests[0].json()['listingId']
+        assert fetch(store+'listings/'+draft_id)['fields']['status']['stringValue']=='draft'
+        print('PASS seller form starts a private draft through the authenticated API')
     upload=seller.locator('input[aria-label="Shop video"]')
     upload.set_input_files({'name':'bad.mp4','mimeType':'video/mp4','buffer':b'not a movie'})
     expect(seller.locator('[role=alert]')).to_contain_text('video')
@@ -159,7 +168,7 @@ def tests():
     click(seller,'Remove video')
     upload.set_input_files({'name':'test.webm','mimeType':'video/webm','buffer':video()})
     wait_video(seller)
-    print('PASS large clip transcoding, corrupt file and replacement')
+    print('PASS clip storage, corrupt file and replacement')
     click(seller,'Save draft')
     header(seller,'My listings')
     click(seller,'Edit')
@@ -206,13 +215,26 @@ def tests():
     click(buyer,'Filters')
     buyer.locator('dialog input[placeholder="411001"]').fill('248001')
     buyer.locator('dialog input[placeholder="Koregaon Park"]').fill('Rajpur')
-    buyer.locator('dialog select').nth(1).select_option('2')
+    price=buyer.locator('dialog select').nth(1)
+    expect(price.locator('option:checked')).to_have_text('All prices')
+    expect(buyer.locator('dialog').get_by_text(re.compile(r'^(Min|Max) \(₹\)$'))).to_have_count(0)
+    price.select_option('2')
     buyer.locator('dialog').get_by_text('Apply filters').click()
+    band=buyer.locator('.results .chips button').filter(has_text='₹')
+    expect(band).to_have_text('₹1,00,000 – ₹3,00,000')
+    band.click()
+    expect(band).to_have_count(0)
+    expect(buyer.locator('.results .chips')).to_contain_text('Rajpur')
     click(buyer,title)
     expect(buyer.locator('.figures')).to_contain_text('415 sq ft')
     expect(buyer.locator('.figures')).to_contain_text('₹6,00,000')
     expect(buyer.locator('.figures')).to_contain_text('₹50,000 outstanding')
     wait_video(buyer)
+    if os.environ.get("VD_MEDIA"):
+        player=buyer.locator('main video')
+        assert '/ready/' in player.get_attribute('src') and '.mp4?' in player.get_attribute('src')
+        assert '.jpg?' in player.get_attribute('poster')
+        print('PASS approved video and generated poster in the mobile gallery')
     snap(buyer,'detail')
     buyer.locator('.photo-stack').click()
     buyer.locator('button[aria-label="Next photo"]').click()
@@ -287,17 +309,18 @@ def tests():
     click(reviewer,'Mark resolved')
     expect(reviewer.locator('main')).to_contain_text('No open requests')
     print('PASS broker consent, approval, feature, area filtering, and support inbox')
-with sync_playwright() as pw:
-    errors=[]
-    browser=pw.chromium.launch(executable_path=os.environ.get('CHROMIUM_PATH') or None)
-    try:
-        tests()
-        assert not errors,errors
-    except Exception:
-        for ctx in browser.contexts:
-            for page in ctx.pages:
-                print(page.url.split('?')[0],page.locator('body').inner_text()[-600:])
-        print(errors)
-        raise
-    finally:
-        browser.close()
+if __name__ == '__main__':
+    with sync_playwright() as pw:
+        errors=[]
+        browser=pw.chromium.launch(executable_path=os.environ.get('CHROMIUM_PATH') or None)
+        try:
+            tests()
+            assert not errors,errors
+        except Exception:
+            for ctx in browser.contexts:
+                for page in ctx.pages:
+                    print(page.url.split('?')[0],page.locator('body').inner_text()[-600:])
+            print(errors)
+            raise
+        finally:
+            browser.close()
